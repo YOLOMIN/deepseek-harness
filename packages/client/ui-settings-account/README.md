@@ -87,6 +87,8 @@ The balance card shows recharge funds and bonus credit in separate rows. While s
 A successful login selects the first available `deepseek-account` model as the default when no other provider has a configured API key, even if a previous default was saved. Configured keys preserve the existing default even when their provider has no available models. Session-specific selections remain unchanged.
 
 <a id="model-experience"></a>
+Platform account display is verified through the Host platform browser session, not trusted from local storage. Signing out revokes the server session before reloading the page. A password-adapter success alone does not establish a Host identity; platform console entry must complete the server-side ticket exchange.
+
 ## Model Experience
 
 None, as account credentials affect HTTP authentication and never enter model prompts, Session logs, or tool results.
@@ -119,3 +121,11 @@ Usage and top-up show a centered 24px loading indicator without visible loading 
 Default-model initialization runs after publishing and accepting the sign-in frame, without delaying subsequent account frames. Failures are recorded with `console.error` in the renderer Console and do not mark the signed-in account as failed. Profile and balance reads also report only failures, without account data or raw exceptions; successful refreshes and account frames are silent.
 
 Read-only onboarding settings and a failed initial account stream leave the workspace accessible. A failed initial settings read exposes Retry, which reissues the shared settings read. Overlapping onboarding and Platform overlays release background interaction only after their last owner unmounts.
+
+The More menu renders plugin-owned rows through `settings.launcher.action`. Each contribution receives `closeMenu` and owns its action and localized label. The account launcher does not depend on API reference implementation.
+
+## Ownership and setup
+
+Platform setup at /platform-setup is available before platform sign-in. Its configuration operations require the DSH deployment administrator cookie, obtained by exchanging the current DSH launch token; platform credentials cannot authorize configuration changes. The page edits the same version-checked persisted settings as the existing platform integration editor. Do not distribute the deployment token to ordinary users.
+
+The public `/platform-setup` entry loads the same platform editor as Settings. Reading and changing its shared settings document requires deployment-owner authentication; anonymous and delegated platform users cannot bypass configuration authorization.

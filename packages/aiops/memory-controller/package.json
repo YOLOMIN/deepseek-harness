@@ -1,5 +1,5 @@
 {
-  "name": "@gac2/dsh-aiops-memory-controller",
+  "name": "@deepseek-ai/dsh-aiops-memory-controller",
   "description": "AIOps experience memory: diagnosis-conclusion projection, short/long-term promotion, and the aiopsMemory browser namespace with recall injection",
   "version": "0.1.0",
   "private": true,
@@ -50,7 +50,7 @@
     "@deepseek-ai/dsh-session-projection": "workspace:*",
     "@deepseek-ai/dsh-session-query": "workspace:*",
     "@deepseek-ai/dsh-tools": "workspace:*",
-    "@gac2/dsh-aiops-agent-controller": "workspace:*"
+    "@deepseek-ai/dsh-aiops-agent-controller": "workspace:*"
   },
   "files": [
     "lib/index.js",

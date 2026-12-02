@@ -7,7 +7,7 @@
  * carry zero memory overhead). No session-log projection — only
  * agent-recorded content becomes a memory.
  *
- * @module @gac2/dsh-aiops-memory-controller
+ * @module @deepseek-ai/dsh-aiops-memory-controller
  */
 
 import { homedir } from 'node:os'

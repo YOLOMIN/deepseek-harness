@@ -1,15 +1,15 @@
 ---
-description: "广汽二期智能运维控制台的 RAG 管理：KBMatrix data-infra 代理为 aiopsRag 命名空间——知识库、文档、分块、上传与检索测试。"
+description: "通用平台智能运维控制台的 RAG 管理：KBMatrix data-infra 代理为 aiopsRag 命名空间——知识库、文档、分块、上传与检索测试。"
 kind: "package-reference"
 ---
 
-# @gac2/dsh-aiops-rag-controller
+# @deepseek-ai/dsh-aiops-rag-controller
 
 [English](README.md) | 中文
 
 ## 概述
 
-为广汽二期智能运维控制台挂载 RAG 知识库管理能力。控制器把部署的 KBMatrix data-infra API（FastAPI）代理到 `aiopsRag` Remote 命名空间之后：知识库清单/创建/删除、文档分页查询、文档上传（base64 过 wire，宿主侧还原为 multipart）与批量删除、分块浏览、嵌入模型选项与检索测试。平台令牌经 web 前门 `login-local` 获取，内存缓存，认证失效自动重登一次。
+为通用平台智能运维控制台挂载 RAG 知识库管理能力。控制器把部署的 KBMatrix data-infra API（FastAPI）代理到 `aiopsRag` Remote 命名空间之后：知识库清单/创建/删除、文档分页查询、文档上传（base64 过 wire，宿主侧还原为 multipart）与批量删除、分块浏览、嵌入模型选项与检索测试。平台令牌经 web 前门 `login-local` 获取，内存缓存，认证失效自动重登一次。
 
 ## 目录
 
@@ -23,7 +23,7 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
-在 Web 组合中挂载 `@gac2/dsh-aiops-rag-controller`（见 `aiops.patch.yml`）。配置字段：`apiOrigin`（必填，data-infra API 端口，如 `http://192.168.32.14:6061`）、`authOrigin`（必填，签发令牌的 web 前门，如 `http://192.168.32.14:6060`）、`username` / `password`（必填，login-local 所用平台账号）、`requestTimeoutMs`（默认 15000）、`uploadTimeoutMs`（默认 120000；大文档解析更慢）。控制台经 `ctx.remote.aiopsRag.listBases` 读知识库清单、`createBase` / `deleteBase` 创建与删除、`pageDocuments` 分页读文档、`uploadDocument` 上传、`deleteDocuments` 删除、`pageChunks` 浏览分块、`listEmbeddingModels` 读嵌入模型选项、`searchKb` 发起检索测试。检索先走 `hybrid`，向量侧无命中时以 `keyword` 重试一次，保证嵌入集合未预热前控制台也能演示召回。
+在 Web 组合中挂载 `@deepseek-ai/dsh-aiops-rag-controller`（见 `aiops.patch.yml`）。配置字段：`apiOrigin`（必填，data-infra API 端口，如 `http://knowledge.example.test:6061`）、`authOrigin`（必填，签发令牌的 web 前门，如 `http://knowledge.example.test:6060`）、`username` / `password`（必填，login-local 所用平台账号）、`requestTimeoutMs`（默认 15000）、`uploadTimeoutMs`（默认 120000；大文档解析更慢）。控制台经 `ctx.remote.aiopsRag.listBases` 读知识库清单、`createBase` / `deleteBase` 创建与删除、`pageDocuments` 分页读文档、`uploadDocument` 上传、`deleteDocuments` 删除、`pageChunks` 浏览分块、`listEmbeddingModels` 读嵌入模型选项、`searchKb` 发起检索测试。检索先走 `hybrid`，向量侧无命中时以 `keyword` 重试一次，保证嵌入集合未预热前控制台也能演示召回。
 
 ## 模型体验
 

@@ -56,6 +56,8 @@ describe('Oxlint executable contract', () => {
     const probes = [
       ['host package source', 'packages/fs/fs-observation-policy/src', 'packages/fs/fs-observation-policy/tsconfig.json'],
       ['host package test', 'packages/fs/fs-observation-policy/tests', 'tsconfig.host.json'],
+      ['Gateway source', 'packages/gateway/src', 'packages/gateway/tsconfig.json'],
+      ['Gateway test', 'packages/gateway/tests', 'tsconfig.host.json'],
       ['client package source', 'packages/client/ui-primitives/src', 'packages/client/ui-primitives/tsconfig.json'],
       // A test under packages/client states its face in the filename, so the
       // probe carries the Client suffix to reach the Client aggregate.
@@ -108,6 +110,31 @@ probePromise()
           rm(join(repositoryRoot, parent, `oxlint-contract-${suffix}${extension}`), { force: true })),
         rm(configPath, { force: true }),
       ])
+    }
+  }, 90_000)
+
+  it('enforces Gateway readability rules', async () => {
+    const suffix = randomUUID()
+    const configPath = await writeContractConfig(suffix)
+    const path = join(repositoryRoot, 'packages/gateway/src', `oxlint-contract-${suffix}.ts`)
+    const source = `export function readabilityProbe(value: number): number {
+  if (value > 0) value++
+  return value > 1 ? 1 : value > 0 ? 0 : -1
+}
+export const longProbe = ${'1 + '.repeat(40)}1
+`
+
+    try {
+      await writeFile(path, source)
+      const result = runOxlint(['--config', relative(repositoryRoot, configPath), '--format', 'unix', relative(repositoryRoot, path)])
+      const output = normalizedOutput(result)
+      expect(result.error).toBeUndefined()
+      expect(result.status, output).toBe(1)
+      for (const rule of ['curly', 'no-plusplus', 'no-nested-ternary', '@stylistic(semi)', '@stylistic(max-len)']) {
+        expect(output).toContain(rule)
+      }
+    } finally {
+      await Promise.all([rm(path, { force: true }), rm(configPath, { force: true })])
     }
   }, 90_000)
 

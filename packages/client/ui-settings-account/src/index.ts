@@ -5,6 +5,7 @@ import type {} from '@deepseek-ai/dsh-settings'
 import { type ContactConfig, ContactConfigFields, CONTACT_CONFIG_GLOBAL } from './contact-config.ts'
 import z from '@deepseek-ai/schemastery'
 import { OnboardingSettingsFields, type OnboardingStep, type OnboardingPurpose, type OnboardingProcess } from './onboarding-settings.ts'
+import { installPlatformSetup } from './platform-setup.ts'
 import { OperationsPlatformsFormFields } from './operations-platform.ts'
 /** Public contact options and live device-local onboarding progress. */
 export interface Config extends ContactConfig {
@@ -51,6 +52,7 @@ export const Config = z.object({
  * @param config - validated deployment options.
  */
 export function apply(ctx: Context, config: Config): void {
+  ctx.inject(['webServer', 'connection', 'settings'], installPlatformSetup)
   ctx.inject(['settings'], (scope) => {
     scope.effect(() => scope.settings.configure({ auto: false }, ctx.fiber))
   })

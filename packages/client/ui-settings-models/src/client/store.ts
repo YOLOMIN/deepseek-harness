@@ -9,7 +9,7 @@
 
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type {
-  CredentialInfo, LlmConfigurableProvider, LlmNativeAuth, LlmProviderInfo, SettingsNamespaceView,
+  CredentialInfo, LlmConfigurableProvider, LlmNativeAuth, LlmProviderInfo, ModelCatalog, SettingsNamespaceView,
 } from '@deepseek-ai/dsh-api-remotes/client'
 import type { SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
@@ -102,6 +102,7 @@ export interface ProviderRow {
 
 /** Page snapshot. */
 export interface ModelsSettingsState {
+  catalog?: ModelCatalog
   status: 'idle' | 'loading' | 'ready' | 'error'
   /** Whole-load failure text; row-level write failures stay in the editor. */
   error: string | null
@@ -241,6 +242,10 @@ export class ModelsSettingsStore {
     if (mirrored.view === undefined) {
       /* v8 ignore next -- SettingsDescribeFace.ensure settles with a view or the read's error */
       if (mirrored.error === null) throw new Error('settings describe settled with neither a view nor an error')
+      if (mirrored.error.includes('access denied')) {
+        await this.readCatalog(generation)
+        return
+      }
       this.failLoad(mirrored.error)
       return
     }
@@ -287,6 +292,7 @@ export class ModelsSettingsStore {
     if (generation !== this.generation) return
     this.store.update((s) => {
       s.status = 'ready'
+      delete s.catalog
       s.error = null
       s.credentialError = credentialError
       s.writable = writable
@@ -308,6 +314,21 @@ export class ModelsSettingsStore {
         }
       })
       s.namespaces = namespaces
+    })
+  }
+
+  private async readCatalog(generation: number): Promise<void> {
+    const response = await this.ctx.remote.session.modelCatalog()
+    if (generation !== this.generation) return
+    if (!response.ok) { this.failLoad(response.error.message); return }
+    this.store.update(function publishCatalog(state) {
+      state.status = 'ready'
+      state.error = null
+      state.credentialError = null
+      state.writable = false
+      state.rows = []
+      state.namespaces = new Map()
+      state.catalog = response.value
     })
   }
 

@@ -2,7 +2,7 @@
  * Wire vocabulary of the aiopsMcp Remote namespace: registry MCP server rows,
  * paged listing, detail, connect/disconnect actions, and the failure taxonomy.
  *
- * @module @gac2/dsh-aiops-mcp-controller/types
+ * @module @deepseek-ai/dsh-aiops-mcp-controller/types
  */
 
 /** One MCP server row merging registry metadata with the live connection state. */
@@ -52,13 +52,13 @@ export interface AiopsMcpServerPage {
 
 /** Console-editable MCP settings: registry connection, platform token, console write credentials, and the invocation switch. */
 export interface AiopsMcpSettings {
-  /** MCP registry origin (the AI-registry adaptor port), e.g. `http://192.168.10.95:9080`. */
+  /** MCP registry origin (the AI-registry adaptor port), e.g. `http://registry.example.test:9080`. */
   readonly registryOrigin: string
   /** Registry namespace; the deployment's servers live in `public`. */
   readonly namespaceId: string
   /** Bearer token attached when connecting to a server endpoint. */
   readonly authToken: string
-  /** Nacos console origin for register/unregister writes, e.g. `http://192.168.10.95:8080`. */
+  /** Nacos console origin for register/unregister writes, e.g. `http://nacos.example.test:8080`. */
   readonly consoleOrigin: string
   /** Nacos console account used by register/unregister. */
   readonly consoleUsername: string
@@ -68,12 +68,18 @@ export interface AiopsMcpSettings {
   readonly autoInvoke: boolean
 }
 
+export interface AiopsMcpConnectionTest {
+  readonly serverCount: number
+  readonly toolCount: number
+  readonly message: string
+}
+
 /** One server registration accepted by the aiopsMcp namespace; tools are discovered by handshake. */
 export interface AiopsMcpRegisterInput {
   /** Server name; must satisfy `[A-Za-z0-9_-]{1,32}`. */
   readonly name: string
   readonly description: string
-  /** MCP endpoint URL, e.g. `http://192.168.10.95:9091/mcp`. */
+  /** MCP endpoint URL, e.g. `http://platform.example.test:9091/mcp`. */
   readonly url: string
   /** Registry version label; defaults to `1.0.0`. */
   readonly version?: string | undefined

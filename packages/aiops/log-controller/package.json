@@ -1,5 +1,5 @@
 {
-  "name": "@gac2/dsh-aiops-log-controller",
+  "name": "@deepseek-ai/dsh-aiops-log-controller",
   "description": "AIOps agent activity logs: session-log projection, filtered paging, and the aiopsLogs browser namespace",
   "version": "0.1.0",
   "private": true,
@@ -35,7 +35,8 @@
   "license": "MIT",
   "dependencies": {
     "@deepseek-ai/dsh-typert-protocol": "workspace:*",
-    "zod": "4.4.3"
+    "zod": "4.4.3",
+    "@deepseek-ai/dsh-session": "workspace:*"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "workspace:~"
@@ -46,11 +47,12 @@
     "@deepseek-ai/cordis-plugin-loader": "workspace:~",
     "@deepseek-ai/dsh-agent-preset-registry": "workspace:*",
     "@deepseek-ai/schemastery": "workspace:~",
-    "@deepseek-ai/dsh-session": "workspace:*",
     "@deepseek-ai/dsh-session-projection": "workspace:*",
     "@deepseek-ai/dsh-session-query": "workspace:*",
     "@deepseek-ai/dsh-util-values": "workspace:*",
-    "@gac2/dsh-aiops-agent-controller": "workspace:*"
+    "@deepseek-ai/dsh-aiops-agent-controller": "workspace:*",
+    "@deepseek-ai/dsh-session-persistence": "workspace:*",
+    "@deepseek-ai/dsh-workspace": "workspace:*"
   },
   "files": [
     "lib/index.js",

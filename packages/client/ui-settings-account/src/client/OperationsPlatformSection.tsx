@@ -1,14 +1,19 @@
 /** Operations platform list editor mounted as a settings section. */
 import { useState } from 'react'
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import type { ConfigFormSnapshot } from '@deepseek-ai/dsh-client-ui-settings/client'
+import type { OperationsPlatformsFormValue } from '../operations-platform.ts'
+import type { AccountKey } from './locales.ts'
 import { DEFAULT_OPERATIONS_PLATFORMS, operationsPlatformsFromJson, type OperationsPlatformConfig, type OperationsPlatformsConfig } from '../operations-platform.ts'
 import { operationsHealth } from './operations-platform.ts'
-import type { AccountSectionInjected } from './AccountSection.tsx'
 import css from './OperationsPlatformSection.module.css'
 
 /** Composed settings section props. */
-export type OperationsPlatformSectionProps = PropsRuntime<'settings.section'> & PropsLocale<'settings.account'> & InjectFace<AccountSectionInjected>
+export interface OperationsPlatformSectionProps {
+  usePlatforms: <T>(select: (snapshot: ConfigFormSnapshot<OperationsPlatformsFormValue>) => T) => T
+  savePlatforms: (value: OperationsPlatformsConfig) => Promise<boolean>
+  t: (key: AccountKey) => string
+}
 
 function validPlatforms(value: OperationsPlatformsConfig): boolean {
   const ids = value.operationsPlatforms.map(item => item.id)

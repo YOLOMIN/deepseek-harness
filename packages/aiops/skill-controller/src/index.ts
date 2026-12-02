@@ -9,7 +9,7 @@
  * settings (registry connection, discovery and invocation switches) persist in
  * `aiops-skill-registry.json` beside the skills root and win over the plugin Config.
  *
- * @module @gac2/dsh-aiops-skill-controller
+ * @module @deepseek-ai/dsh-aiops-skill-controller
  */
 
 import { homedir } from 'node:os'
@@ -20,14 +20,14 @@ import z from '@deepseek-ai/schemastery'
 import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { z as zod } from 'zod'
 import type {
-  AiopsSkillDetail, AiopsSkillPage, AiopsSkillQuery, AiopsSkillRow, AiopsSkillSettings,
+  AiopsSkillConnectionTest, AiopsSkillDetail, AiopsSkillPage, AiopsSkillQuery, AiopsSkillRegistryConfig, AiopsSkillRow, AiopsSkillSettings,
 } from './types.ts'
 
 export type * from './types.ts'
 
 /** Deployment choices for the skill controller. */
 export interface Config {
-  /** Skill registry origin (the AI-registry adaptor port), e.g. `http://192.168.10.95:9080`. */
+  /** Skill registry origin (the AI-registry adaptor port), e.g. `http://registry.example.test:9080`. */
   registryOrigin: string
   /** Registry namespace; the fork's skills live in `public`. */
   namespaceId: string
@@ -152,22 +152,18 @@ export class AiopsSkillController extends TypertRemoteService {
   }
 
   /** Registry URL of the well-known agent-skills surface for the configured namespace. */
-  private async registryBase(): Promise<string> {
-    const settings = await this.effectiveSettings()
-    return `${settings.registryOrigin}/registry/${encodeURIComponent(settings.namespaceId)}/.well-known/agent-skills`
+  private async registryBase(settings?: AiopsSkillRegistryConfig): Promise<string> {
+    const current = settings ?? await this.effectiveSettings()
+    return `${current.registryOrigin.replace(/\/$/u, '')}/registry/${encodeURIComponent(current.namespaceId)}/.well-known/agent-skills`
   }
 
   /** GET the well-known index and validate its envelope. */
-  private async fetchIndex(): Promise<readonly RegistrySkillEntry[]> {
-    const body = await this.fetchJson(`${await this.registryBase()}/index.json`, '技能库') as RegistryIndex
+  private async fetchIndex(settings?: AiopsSkillRegistryConfig): Promise<readonly RegistrySkillEntry[]> {
+    const body = await this.fetchJson(`${await this.registryBase(settings)}/index.json`, '技能库') as RegistryIndex
     return body.skills ?? []
   }
 
-  /**
-   * GET JSON with one retry: the registry host runs under heavy load and
-   * intermittently times out or 5xx's idempotent reads, so a single retry after
-   * a short pause smooths the console without masking persistent failures.
-   */
+  /** GET JSON with one retry for transient network and server failures. */
   private async fetchJson(url: string, label: string): Promise<unknown> {
     let lastError: unknown
     for (let attempt = 0; attempt < 2; attempt++) {
@@ -175,16 +171,16 @@ export class AiopsSkillController extends TypertRemoteService {
       try {
         const response = await fetch(url, { signal: AbortSignal.timeout(this.config.requestTimeoutMs) })
         if (response.ok) return await response.json()
-        if (response.status < 500) throw upstream(String(response.status), `${label}返回 HTTP ${response.status}`)
-        lastError = upstream(String(response.status), `${label}返回 HTTP ${response.status}（远端负载过高，已自动重试）`)
+        if (response.status < 500) throw upstream(String(response.status), `${label}（${url}）返回 HTTP ${response.status}`)
+        lastError = upstream(String(response.status), `${label}（${url}）返回 HTTP ${response.status}（已重试 1 次）`)
       } catch (error: unknown) {
         if (error instanceof RemoteError) throw error
         const timeout = error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')
         lastError = upstream(
           timeout ? 'timeout' : 'unreachable',
           timeout
-            ? `${label}响应超时（>${this.config.requestTimeoutMs / 1000}s，远端负载过高，已自动重试）`
-            : `${label}不可达：${error instanceof Error ? error.message : String(error)}`,
+            ? `${label}（${url}）响应超时（>${this.config.requestTimeoutMs / 1000}s，已重试 1 次）`
+            : `${label}（${url}）不可达：${error instanceof Error ? error.message : String(error)}`,
         )
       }
     }
@@ -387,6 +383,26 @@ export class AiopsSkillController extends TypertRemoteService {
   @Remote('getSettings')
   async getSettings(): Promise<AiopsSkillSettings> {
     return this.effectiveSettings()
+  }
+
+  /**
+   * Verify an unsaved registry origin and namespace through the well-known index.
+   * An empty index is a successful connection with no published skills.
+   * @param input - registry origin and namespace to test without persisting them.
+   * @returns the namespace, published skill count, tested index URL, and summary.
+   */
+  @Remote('testSettings')
+  async testSettings(input: AiopsSkillRegistryConfig): Promise<AiopsSkillConnectionTest> {
+    const parsed = settingsSchema.pick({ registryOrigin: true, namespaceId: true }).safeParse(input)
+    if (!parsed.success) throw invalid('input', `技能配置无效：${parsed.error.issues[0]?.message ?? 'unknown'}`)
+    const indexUrl = `${await this.registryBase(parsed.data)}/index.json`
+    const entries = await this.fetchIndex(parsed.data)
+    return {
+      namespaceId: parsed.data.namespaceId,
+      skillCount: entries.length,
+      indexUrl,
+      message: `连接成功：命名空间 ${parsed.data.namespaceId} 当前发布 ${entries.length} 个 skill${entries.length === 0 ? '（连接正常，资源为空）' : ''}`,
+    }
   }
 
   /**

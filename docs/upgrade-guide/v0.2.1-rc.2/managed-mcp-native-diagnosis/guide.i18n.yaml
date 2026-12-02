@@ -1,0 +1,16 @@
+# Bilingual-pair consistency record for guide.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.2.1-rc.2/managed-mcp-native-diagnosis/guide.md
+/:
+  en: 5f9c7ec13c931ca9
+  zh: 78ac28a693235308
+/native-platform-diagnosis-and-managed-mcp:
+  en: 4efe5bea2301bfb2
+  zh: ec0c3341a1dcf616
+/native-platform-diagnosis-and-managed-mcp/change:
+  en: 70a6cabf2ac4f19d
+  zh: 6a57b9c7e5f90b0b
+/native-platform-diagnosis-and-managed-mcp/migration:
+  en: e3a091b9e8dff816
+  zh: 54f069f53330afc5

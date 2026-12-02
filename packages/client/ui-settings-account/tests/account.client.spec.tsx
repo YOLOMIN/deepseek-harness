@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, act, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, act, within, waitFor } from '@testing-library/react'
 import { useMemo, useSyncExternalStore } from 'react'
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
 import type { GlobalStandardProps } from '@deepseek-ai/dsh-client-ui-slots'
@@ -19,7 +19,7 @@ import type { ConfigFormSnapshot } from '@deepseek-ai/dsh-client-ui-settings/cli
 import css from '../src/client/AccountSection.module.css'
 import type { AccountAvatarSnapshot } from '../src/client/account-avatar.ts'
 
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); localStorage.removeItem('aiops.account') })
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); delete window.__DSH_PLATFORM_AUTH_ORIGIN__; localStorage.removeItem('aiops.account') })
 
 /** One resolved theme snapshot per scheme; the slot's theme hook serves these in the application. */
 const themeOf = (colorScheme: 'light' | 'dark'): ThemeSnapshot => ({
@@ -107,7 +107,7 @@ function SharedPlatformHost({ Globals, pages, platform, copy, refreshAccount }: 
  */
 async function accountMenu(operations: AccountSectionInjected, snapshot: () => AccountSnapshot, settingsOpen: boolean) {
   const { AccountMenu } = await import('../src/client/AccountMenu.tsx')
-  return <AccountMenu {...({} as GlobalStandardProps)} {...operations}
+  return <AccountMenu renderSlot={() => null} {...({} as GlobalStandardProps)} {...operations}
     settingsOpen={settingsOpen} useAccount={selector => selector(snapshot())} wide
     useTheme={selector => selector(operations.hooks.theme.getSnapshot())}
     usePlatforms={selector => selector(operations.hooks.platforms.getSnapshot())}
@@ -141,7 +141,7 @@ it.each([en, zh].flatMap(copy => ([false, true, 'unknown'] as const).map(running
   const operations = mount({ status: 'credential-stored', attempt: null }, copy)
   cleanup()
   const { AccountMenu } = await import('../src/client/AccountMenu.tsx')
-  render(<AccountMenu {...({} as GlobalStandardProps)} {...operations} settingsOpen={false} signOut={signOut}
+  render(<AccountMenu renderSlot={() => null} {...({} as GlobalStandardProps)} {...operations} settingsOpen={false} signOut={signOut}
     hasRunningAccountTasks={async () => { if (running === 'unknown') throw new Error('offline'); return running }}
     useAccount={selector => selector(operations.hooks.account.getSnapshot())}
     useTheme={selector => selector(operations.hooks.theme.getSnapshot())}
@@ -170,6 +170,7 @@ it.each([en, zh])('updates the Settings menu keycaps and accessible combination 
   cleanup()
   const { AccountMenu } = await import('../src/client/AccountMenu.tsx')
   const props: AccountMenuProps = {
+    renderSlot: () => null,
     ...({} as GlobalStandardProps), ...operations, wide: true, settingsOpen: false,
     useAccount: selector => selector(operations.hooks.account.getSnapshot()),
     useTheme: selector => selector(operations.hooks.theme.getSnapshot()),
@@ -199,7 +200,7 @@ it.each([en, zh])('offers settings, contact and both sign-in methods from the si
   const openSettings = vi.fn()
   const operations = operationsOf({ status: 'signed-out', attempt: null })
   const { AccountMenu } = await import('../src/client/AccountMenu.tsx')
-  render(<AccountMenu {...({} as GlobalStandardProps)} {...operations} settingsOpen={false}
+  render(<AccountMenu renderSlot={() => null} {...({} as GlobalStandardProps)} {...operations} settingsOpen={false}
     useAccount={selector => selector(operations.hooks.account.getSnapshot())}
     useTheme={selector => selector(operations.hooks.theme.getSnapshot())}
     usePlatforms={selector => selector(operations.hooks.platforms.getSnapshot())} wide openOnboarding={() => {}} openSettings={openSettings}
@@ -224,7 +225,7 @@ it('keeps DeepSeek sign-in available when the operations platform is unreachable
   vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('fetch failed') }))
   const operations = operationsOf({ status: 'signed-out', attempt: null })
   const { AccountMenu } = await import('../src/client/AccountMenu.tsx')
-  render(<AccountMenu {...({} as GlobalStandardProps)} {...operations} settingsOpen={false}
+  render(<AccountMenu renderSlot={() => null} {...({} as GlobalStandardProps)} {...operations} settingsOpen={false}
     useAccount={selector => selector(operations.hooks.account.getSnapshot())}
     useTheme={selector => selector(operations.hooks.theme.getSnapshot())}
     usePlatforms={selector => selector(operations.hooks.platforms.getSnapshot())} wide openOnboarding={() => {}} openSettings={() => {}}
@@ -244,7 +245,7 @@ it('keeps DeepSeek sign-in available when the operations platform is unreachable
   expect(operations.start).toHaveBeenCalledOnce()
 })
 
-it('logs in through the selected provider and records its id in the unified launcher', async () => {
+it('does not treat a provider password reply as a verified Host identity', async () => {
   const operations = operationsOf({ status: 'signed-out', attempt: null })
   operations.hooks.platforms.getSnapshot = () => ({
     status: 'ready', base: undefined, user: undefined, revision: 1, writable: true,
@@ -259,7 +260,7 @@ it('logs in through the selected provider and records its id in the unified laun
   const fetchMock = vi.fn(async () => new Response(JSON.stringify({ status: 0, data: { role: 2 } })))
   vi.stubGlobal('fetch', fetchMock)
   const { AccountMenu } = await import('../src/client/AccountMenu.tsx')
-  render(<AccountMenu {...({} as GlobalStandardProps)} {...operations} settingsOpen={false}
+  render(<AccountMenu renderSlot={() => null} {...({} as GlobalStandardProps)} {...operations} settingsOpen={false}
     useAccount={selector => selector(operations.hooks.account.getSnapshot())}
     useTheme={selector => selector(operations.hooks.theme.getSnapshot())}
     usePlatforms={selector => selector(operations.hooks.platforms.getSnapshot())} wide openOnboarding={() => {}} openSettings={() => {}}
@@ -273,24 +274,25 @@ it('logs in through the selected provider and records its id in the unified laun
   fireEvent.change(within(dialog).getByLabelText(en.platformPassword), { target: { value: 'secret' } })
   await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: en.signIn })) })
   expect(fetchMock).toHaveBeenCalledWith('https://second.example/login', expect.objectContaining({ method: 'POST' }))
-  expect(JSON.parse(localStorage.getItem('aiops.account')!)).toMatchObject({ name: 'operator', role: 2, providerId: 'second' })
-  expect(screen.getByRole('button', { name: en.menu }).textContent).toBe('Ooperator')
+  expect(localStorage.getItem('aiops.account')).toBeNull()
+  expect(within(dialog).getByRole('alert').textContent).toBe(en.platformLoginFailed)
 })
 
 it('shows the operations account in the unified launcher and signs out without signing out of DeepSeek', async () => {
-  localStorage.setItem('aiops.account', JSON.stringify({ name: 'operator', role: 2 }))
+  window.__DSH_PLATFORM_AUTH_ORIGIN__ = 'http://localhost:3081'
+  vi.stubGlobal('fetch', vi.fn(async (url: URL) => new Response(JSON.stringify({ result: { ok: true, value: String(url).endsWith('/identity') ? { name: 'operator', role: 2, providerId: 'scmms' } : null } }))))
   const operations = operationsOf({ status: 'credential-stored', attempt: null })
   const { AccountMenu } = await import('../src/client/AccountMenu.tsx')
-  render(<AccountMenu {...({} as GlobalStandardProps)} {...operations} settingsOpen={false}
+  render(<AccountMenu renderSlot={() => null} {...({} as GlobalStandardProps)} {...operations} settingsOpen={false}
     useAccount={selector => selector(operations.hooks.account.getSnapshot())}
     useTheme={selector => selector(operations.hooks.theme.getSnapshot())}
     usePlatforms={selector => selector(operations.hooks.platforms.getSnapshot())} wide openOnboarding={() => {}} openSettings={() => {}}
     t={key => en[key as AccountKey]} />)
-  expect(screen.getByRole('button', { name: en.menu }).textContent).toBe('Ooperator')
+  await waitFor(() => expect(screen.getByRole('button', { name: en.menu }).textContent).toBe('Ooperator'))
   fireEvent.click(screen.getByRole('button', { name: en.menu }))
   expect(screen.queryByRole('menuitem', { name: en.signIn })).toBeNull()
   expect(screen.queryByRole('menuitem', { name: en.signOut })).toBeNull()
-  fireEvent.click(screen.getByRole('menuitem', { name: en.platformSignOut }))
+  await act(async () => { fireEvent.click(screen.getByRole('menuitem', { name: en.platformSignOut })) })
   expect(operations.signOut).not.toHaveBeenCalled()
   expect(localStorage.getItem('aiops.account')).toBeNull()
   expect(screen.getByRole('button', { name: en.menu }).textContent).toBe('')
@@ -300,13 +302,15 @@ it('shows the operations account in the unified launcher and signs out without s
   expect(screen.getByRole('menuitem', { name: en.signOut })).toBeTruthy()
 })
 
-it('switches the unified launcher to the DeepSeek account after sign-in succeeds', async () => {
-  localStorage.setItem('aiops.account', JSON.stringify({ name: 'operator', role: 2 }))
+it('keeps the verified operations principal when the model account signs in', async () => {
+  window.__DSH_PLATFORM_AUTH_ORIGIN__ = 'http://localhost:3081'
+  vi.stubGlobal('fetch', vi.fn(async (url: URL) => new Response(JSON.stringify({ result: { ok: true, value: String(url).endsWith('/identity') ? { name: 'operator', role: 2, providerId: 'scmms' } : null } }))))
   const operations = operationsOf({ status: 'signed-out', attempt: null })
   const { AccountMenu } = await import('../src/client/AccountMenu.tsx')
   const links = { usageUrl: 'http://localhost:8081/usage', topUpUrl: 'http://localhost:8081/top_up' }
   const snapshot: AccountSnapshot = { view: { status: 'signed-out', attempt: null, links }, details: undefined, avatar: undefined, failed: false }
   const props: AccountMenuProps = {
+    renderSlot: () => null,
     ...({} as GlobalStandardProps), ...operations, settingsOpen: false,
     useAccount: selector => selector(snapshot),
     useTheme: selector => selector(operations.hooks.theme.getSnapshot()),
@@ -314,12 +318,12 @@ it('switches the unified launcher to the DeepSeek account after sign-in succeeds
     openOnboarding: () => {}, openSettings: () => {}, t: key => en[key as AccountKey],
   }
   const view = render(<AccountMenu {...props} />)
-  expect(screen.getByRole('button', { name: en.menu }).textContent).toBe('Ooperator')
+  await waitFor(() => expect(screen.getByRole('button', { name: en.menu }).textContent).toBe('Ooperator'))
   snapshot.view = { status: 'credential-stored', attempt: { id: 'attempt' as SignInAttemptId, phase: 'succeeded' }, links }
   snapshot.details = { profile: { status: 'ready', value: { id: 'deepseek-user' as AccountUserId, name: 'DeepSeek User', contact: null, avatarUrl: null } } }
   await act(async () => { view.rerender(<AccountMenu {...props} />) })
-  expect(screen.getByRole('button', { name: en.menu }).textContent).toBe('DeepSeek User')
-  expect(localStorage.getItem('aiops.account')).toBeNull()
+  expect(screen.getByRole('button', { name: en.menu }).textContent).toBe('Ooperator')
+  expect(JSON.parse(localStorage.getItem('aiops.account')!)).toMatchObject({ name: 'operator' })
 })
 
 it('reports a failed start in the login dialog, not as a sidebar alert', async () => {
@@ -333,7 +337,7 @@ it('reports a failed start in the login dialog, not as a sidebar alert', async (
     snapshot = { ...snapshot, loginVisible: true, loginFailed: true }
     return Promise.reject(new Error('account start failed'))
   })
-  const view = render(<AccountMenu {...({} as GlobalStandardProps)} {...operations} settingsOpen={false} start={start}
+  const view = render(<AccountMenu renderSlot={() => null} {...({} as GlobalStandardProps)} {...operations} settingsOpen={false} start={start}
     useAccount={selector => selector(snapshot)} useTheme={selector => selector(operations.hooks.theme.getSnapshot())}
     usePlatforms={selector => selector(operations.hooks.platforms.getSnapshot())}
     wide openOnboarding={() => {}} openSettings={() => {}}
@@ -343,7 +347,7 @@ it('reports a failed start in the login dialog, not as a sidebar alert', async (
   await act(async () => { fireEvent.click(screen.getByRole('menuitem', { name: en.deepseekSignIn })) })
   expect(start).toHaveBeenCalledOnce()
   expect(screen.queryByRole('alert')).toBeNull()
-  view.rerender(<AccountMenu {...({} as GlobalStandardProps)} {...operations} settingsOpen={false} start={start}
+  view.rerender(<AccountMenu renderSlot={() => null} {...({} as GlobalStandardProps)} {...operations} settingsOpen={false} start={start}
     useAccount={selector => selector(snapshot)} useTheme={selector => selector(operations.hooks.theme.getSnapshot())}
     usePlatforms={selector => selector(operations.hooks.platforms.getSnapshot())}
     wide openOnboarding={() => {}} openSettings={() => {}}
@@ -360,7 +364,7 @@ it('keeps the confirmation dialog open after a failed sign-out', async () => {
   cleanup()
   const { AccountMenu } = await import('../src/client/AccountMenu.tsx')
   const signOut = vi.fn((): Promise<void> => Promise.reject(new Error('account sign-out failed')))
-  render(<AccountMenu {...({} as GlobalStandardProps)} {...operations} settingsOpen={false}
+  render(<AccountMenu renderSlot={() => null} {...({} as GlobalStandardProps)} {...operations} settingsOpen={false}
     signOut={signOut}
     useAccount={selector => selector(operations.hooks.account.getSnapshot())}
     useTheme={selector => selector(operations.hooks.theme.getSnapshot())}
@@ -523,7 +527,7 @@ it.each([
   })
   cleanup()
   const { AccountMenu } = await import('../src/client/AccountMenu.tsx')
-  render(<AccountMenu {...({} as GlobalStandardProps)} {...operations} settingsOpen={false}
+  render(<AccountMenu renderSlot={() => null} {...({} as GlobalStandardProps)} {...operations} settingsOpen={false}
     useAccount={selector => selector(operations.hooks.account.getSnapshot())}
     useTheme={selector => selector(operations.hooks.theme.getSnapshot())}
     usePlatforms={selector => selector(operations.hooks.platforms.getSnapshot())}
@@ -537,7 +541,7 @@ it('shows the same shared picture outcome in settings and the sidebar', async ()
     profile: { status: 'ready', value: { id: null, name: 'User', contact: null, avatarUrl: 'https://example.test/avatar.png' } },
   }, undefined, avatar)
   const { AccountMenu } = await import('../src/client/AccountMenu.tsx')
-  render(<AccountMenu {...({} as GlobalStandardProps)} {...operations} settingsOpen={false}
+  render(<AccountMenu renderSlot={() => null} {...({} as GlobalStandardProps)} {...operations} settingsOpen={false}
     useAccount={selector => selector(operations.hooks.account.getSnapshot())}
     useTheme={selector => selector(operations.hooks.theme.getSnapshot())}
     usePlatforms={selector => selector(operations.hooks.platforms.getSnapshot())}
@@ -609,7 +613,7 @@ it.each([en, zh])('shows a localized toast when the account credential expires',
   const { AccountMenu } = await import('../src/client/AccountMenu.tsx')
   let expire: (() => void) | undefined
   const unsubscribe = vi.fn()
-  const element = <AccountMenu {...({} as GlobalStandardProps)} {...operations}
+  const element = <AccountMenu renderSlot={() => null} {...({} as GlobalStandardProps)} {...operations}
     settingsOpen={false} subscribeSessionExpired={(listener) => { expire = listener; return unsubscribe }}
     useAccount={selector => selector(operations.hooks.account.getSnapshot())}
     useTheme={selector => selector(operations.hooks.theme.getSnapshot())}
@@ -714,7 +718,7 @@ it('dismisses a collapsed menu and hands its login dialog to the API-key onboard
   const { AccountMenu } = await import('../src/client/AccountMenu.tsx')
   const openOnboarding = vi.fn()
   let snapshot = operations.hooks.account.getSnapshot()
-  const props = { ...({} as GlobalStandardProps), ...operations, wide: false, settingsOpen: false, openSettings: vi.fn(), openOnboarding,
+  const props = { renderSlot: () => null, ...({} as GlobalStandardProps), ...operations, wide: false, settingsOpen: false, openSettings: vi.fn(), openOnboarding,
     useAccount: <T,>(select: (value: AccountSnapshot) => T) => select(snapshot),
     useTheme: <T,>(select: (value: ThemeSnapshot) => T) => select(operations.hooks.theme.getSnapshot()),
     usePlatforms: <T,>(select: (value: ReturnType<typeof operations.hooks.platforms.getSnapshot>) => T) =>
@@ -827,7 +831,7 @@ it.each([en, zh])('shows live model sign-in guidance without replaying it after 
   const unsubscribe = vi.fn(() => { listener = undefined })
   operations.subscribeModelSignInRequired = (next) => { listener = next; return unsubscribe }
   const { AccountMenu } = await import('../src/client/AccountMenu.tsx')
-  const element = <AccountMenu {...({} as GlobalStandardProps)} {...operations}
+  const element = <AccountMenu renderSlot={() => null} {...({} as GlobalStandardProps)} {...operations}
     settingsOpen={false}
     useAccount={selector => selector(operations.hooks.account.getSnapshot())}
     useTheme={selector => selector(operations.hooks.theme.getSnapshot())}
@@ -865,4 +869,13 @@ it.each(['desktopOnboardingVisible', 'onboarding'] as const)('defers bonus displ
   reopened.rerender(await accountMenu(operations, () => snapshot, false))
   await vi.waitFor(() => { expect(operations.bonusNoticeShown).toHaveBeenCalledExactlyOnceWith(notice.orderId) })
   expect(screen.getByText(notice.message)).toBeTruthy()
+})
+
+ it('ignores forged local platform identity events', async () => {
+  const operations = operationsOf({ status: 'signed-out', attempt: null })
+  render(await accountMenu(operations, () => operations.hooks.account.getSnapshot(), false))
+  await act(async () => {})
+  localStorage.setItem('aiops.account', JSON.stringify({ name: 'forged-admin', role: 1 }))
+  await act(async () => { window.dispatchEvent(new Event('aiops-account')); window.dispatchEvent(new Event('storage')) })
+  expect(screen.getByRole('button', { name: en.menu }).textContent).toBe(en.more)
 })

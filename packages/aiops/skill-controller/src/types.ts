@@ -2,7 +2,7 @@
  * Wire vocabulary of the aiopsSkills Remote namespace: registry skill rows,
  * paged listing, install/uninstall actions, and the failure taxonomy.
  *
- * @module @gac2/dsh-aiops-skill-controller/types
+ * @module @deepseek-ai/dsh-aiops-skill-controller/types
  */
 
 /** Registry-side lifecycle status of one skill version, mirrored from Nacos. */
@@ -56,10 +56,17 @@ export interface AiopsSkillPage {
 
 /** Registry connection settings editable from the console, persisted as an override file. */
 export interface AiopsSkillRegistryConfig {
-  /** Skill registry origin (the AI-registry adaptor port), e.g. `http://192.168.10.95:9080`. */
+  /** Skill registry origin (the AI-registry adaptor port), e.g. `http://registry.example.test:9080`. */
   readonly registryOrigin: string
   /** Registry namespace; the fork's skills live in `public`. */
   readonly namespaceId: string
+}
+
+export interface AiopsSkillConnectionTest {
+  readonly namespaceId: string
+  readonly skillCount: number
+  readonly indexUrl: string
+  readonly message: string
 }
 
 /** Console-editable skill subsystem settings: registry connection plus discovery/invocation switches. */

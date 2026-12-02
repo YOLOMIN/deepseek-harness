@@ -3,7 +3,7 @@
  * filtered paged queries, promotion/forget actions, recall configuration, and
  * the failure taxonomy.
  *
- * @module @gac2/dsh-aiops-memory-controller/types
+ * @module @deepseek-ai/dsh-aiops-memory-controller/types
  */
 
 /** Memory tier discriminator; the console localizes the labels. */

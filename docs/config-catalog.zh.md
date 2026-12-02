@@ -4596,10 +4596,10 @@ export interface Config {
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-workspace-changes -->
 
-<!-- BEGIN GENERATED config-catalog:@gac2/dsh-aiops-agent-controller -->
-<a id="gac2dsh-aiops-agent-controller"></a>
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-aiops-agent-controller -->
+<a id="platformdsh-aiops-agent-controller"></a>
 
-## `@gac2/dsh-aiops-agent-controller`
+## `@deepseek-ai/dsh-aiops-agent-controller`
 
 - `inject`: `agentPresets` · `sessionPersistence`
 - `source`: [`packages/aiops/agent-controller/src/index.ts:49`](../packages/aiops/agent-controller/src/index.ts)
@@ -4617,15 +4617,15 @@ export interface Config {
   seedAgentsJson: string
 }
 ```
-<!-- END GENERATED config-catalog:@gac2/dsh-aiops-agent-controller -->
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-aiops-agent-controller -->
 
-<!-- BEGIN GENERATED config-catalog:@gac2/dsh-aiops-auth-relay -->
-<a id="gac2dsh-aiops-auth-relay"></a>
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-aiops-auth-gateway -->
+<a id="platformdsh-aiops-auth-gateway"></a>
 
-## `@gac2/dsh-aiops-auth-relay`
+## `@deepseek-ai/dsh-aiops-auth-gateway`
 
 - `inject`: `webServer` · `credentials` · `connection`
-- `source`: [`packages/aiops/auth-relay/src/index.ts:11`](../packages/aiops/auth-relay/src/index.ts)
+- `source`: [`packages/aiops/auth-gateway/src/index.ts:11`](../packages/aiops/auth-gateway/src/index.ts)
 
 ```ts config-catalog
 /** Deployment choices for the operations integration routes. */
@@ -4646,15 +4646,15 @@ export interface Config {
   requestTimeoutMs: number
 }
 
-/** How the relay answers the agent's tool-permission prompts. */
+/** How the gateway answers the agent's tool-permission prompts. */
 export type CopilotPermission = 'allow' | 'reject'
 ```
-<!-- END GENERATED config-catalog:@gac2/dsh-aiops-auth-relay -->
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-aiops-auth-gateway -->
 
-<!-- BEGIN GENERATED config-catalog:@gac2/dsh-aiops-log-controller -->
-<a id="gac2dsh-aiops-log-controller"></a>
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-aiops-log-controller -->
+<a id="platformdsh-aiops-log-controller"></a>
 
-## `@gac2/dsh-aiops-log-controller`
+## `@deepseek-ai/dsh-aiops-log-controller`
 
 - `inject`: `sessionQuery` · `aiopsAgentController`
 - `source`: [`packages/aiops/log-controller/src/index.ts:21`](../packages/aiops/log-controller/src/index.ts)
@@ -4668,7 +4668,7 @@ export interface Config {
   innerPresetIds: string[]
 }
 ```
-<!-- END GENERATED config-catalog:@gac2/dsh-aiops-log-controller -->
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-aiops-log-controller -->
 
 ## 无配置的可加载插件
 
@@ -4784,7 +4784,7 @@ export interface Config {
 | `@deepseek-ai/dsh-user-questions` | — | [`packages/interaction/user-questions/src/index.ts`](../packages/interaction/user-questions/src/index.ts) |
 | `@deepseek-ai/dsh-webhook` | `agents` · `agentDefaultModel` · `agentPresets` · `permissionPresets` · `sessionTitle` · `workspaceRegistry` | [`packages/experimental/webhook/src/index.ts`](../packages/experimental/webhook/src/index.ts) |
 | `@deepseek-ai/dsh-workspace` | `storageDomain` · `sessionPersistence` | [`packages/workspace/workspace/src/index.ts`](../packages/workspace/workspace/src/index.ts) |
-| `@gac2/dsh-client-ui-aiops` | — | [`packages/aiops/ui-console/src/index.ts`](../packages/aiops/ui-console/src/index.ts) |
+| `@deepseek-ai/dsh-client-ui-aiops` | — | [`packages/aiops/ui-console/src/index.ts`](../packages/aiops/ui-console/src/index.ts) |
 <!-- END GENERATED config-catalog:no-config -->
 
 ## Seam 包（不可直接加载）

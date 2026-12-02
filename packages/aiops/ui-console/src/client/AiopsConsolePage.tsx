@@ -1,11 +1,14 @@
+import { SessionId } from '@deepseek-ai/dsh-session/types'
 /**
  * 智能运维控制台页面：智能体管理 / RAG 管理 / skills 管理 / 日志管理 / 记忆管理 / MCP 接口管理
  * 六个模块页签。RAG / skills / MCP 以市场式卡片网格展示管理对象，清单分页展示；
- * 每个功能卡片标注功能属性（管理功能 / 运行时能力），样式随 dsh 主题变量。
- * 控制台按登录账户权限过滤可见资源：普通账户仅见所对接系统的智能体与资源，管理员可见全部。
+ * 辅助说明通过悬停浮层按需展示，样式随 dsh 主题变量。
+ * 管理页签按服务端下发的全局接口授权展示，每次调用仍由服务端校验。
  * 会话管理直接复用 dsh 既有会话功能，不在控制台重复建设。
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
+import type { GlobalStandardProps } from '@deepseek-ai/dsh-client-ui-slots'
+import type {} from '@deepseek-ai/dsh-api-remote-access/client'
 import css from './AiopsConsolePage.module.css'
 import { consumeInitialTab } from './initial-tab.ts'
 import type { AiopsAgentsFace } from './agents-face.ts'
@@ -14,19 +17,19 @@ import type { AiopsMemoryFace } from './memory-face.ts'
 import type { AiopsSkillsFace } from './skills-face.ts'
 import type { AiopsMcpFace } from './mcp-face.ts'
 import type { AiopsRagFace } from './rag-face.ts'
-import type { AiopsAgentRow } from '@gac2/dsh-aiops-agent-controller/types'
-import type { AiopsLogKind, AiopsLogLevel, AiopsLogPage, AiopsLogRow } from '@gac2/dsh-aiops-log-controller/types'
-import type { AiopsMemoryDetail, AiopsMemoryKind, AiopsMemoryPage, AiopsMemoryRow, AiopsRecallConfig } from '@gac2/dsh-aiops-memory-controller/types'
+import type { AiopsAgentRow } from '@deepseek-ai/dsh-aiops-agent-controller/types'
+import type { AiopsLogKind, AiopsLogLevel, AiopsLogPage, AiopsLogRow } from '@deepseek-ai/dsh-aiops-log-controller/types'
+import type { AiopsMemoryDetail, AiopsMemoryKind, AiopsMemoryPage, AiopsMemoryRow, AiopsRecallConfig } from '@deepseek-ai/dsh-aiops-memory-controller/types'
 import type {
   AiopsSkillDetail, AiopsSkillPage, AiopsSkillRegistryConfig, AiopsSkillRow, AiopsSkillSettings, AiopsSkillStatus,
-} from '@gac2/dsh-aiops-skill-controller/types'
+} from '@deepseek-ai/dsh-aiops-skill-controller/types'
 import type {
   AiopsMcpRegisterInput, AiopsMcpServerDetail, AiopsMcpServerPage, AiopsMcpServerRow, AiopsMcpSettings,
-} from '@gac2/dsh-aiops-mcp-controller/types'
+} from '@deepseek-ai/dsh-aiops-mcp-controller/types'
 import type {
   AiopsRagBase, AiopsRagBasePage, AiopsRagChunkPage, AiopsRagChunkRow, AiopsRagDocumentPage, AiopsRagDocumentRow,
   AiopsRagModelOption, AiopsRagSearchHit,
-} from '@gac2/dsh-aiops-rag-controller/types'
+} from '@deepseek-ai/dsh-aiops-rag-controller/types'
 import type { AiopsLocaleKey } from './locales.ts'
 import {
   IconDatabaseOutlineRegular,
@@ -76,7 +79,7 @@ function Tag({ color, children }: { color: string; children: unknown }) {
 function Btn(props: { primary?: boolean; danger?: boolean; disabled?: boolean; onClick?: (() => void) | undefined; children: unknown }) {
   const { primary, danger, disabled, onClick, children } = props
   return (
-    <button disabled={disabled} onClick={onClick} style={{
+    <button type="button" disabled={disabled} onClick={onClick} style={{
       fontSize: 12, cursor: disabled === true ? 'default' : 'pointer', borderRadius: 6, padding: '3px 10px', whiteSpace: 'nowrap',
       opacity: disabled === true ? 0.45 : 1,
       border: primary ? 'none' : `1px solid ${danger ? V.error : V.border}`,
@@ -147,15 +150,15 @@ function Pager(props: {
   )
 }
 
-/** 功能卡片：每个功能一张卡片，卡片头标注功能属性（管理功能 / 运行时能力）。 */
-function FuncCard({ name, kind, children }: { name: string; kind: 'manage' | 'runtime'; children: unknown }) {
+function FuncCard({ name, inline = false, children }: { name: string; inline?: boolean; children: unknown }) {
   return (
-    <div style={card}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 }}>
+    <div style={{ ...card, ...(inline ? { display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' } : {}) }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: inline ? 0 : 10, flexShrink: 0 }}>
         <span style={{ fontSize: 13.5, fontWeight: 600, color: V.text }}>{name}</span>
-        <Tag color={kind === 'manage' ? V.brand : V.text3}>{kind === 'manage' ? '管理功能' : '运行时能力'}</Tag>
       </div>
-      {children as never}
+      {inline
+        ? <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flex: 1, minWidth: 260, flexWrap: 'wrap' }}>{children as never}</div>
+        : children as never}
     </div>
   )
 }
@@ -203,7 +206,12 @@ function ItemCard(props: {
 }
 
 function Note({ children }: { children: unknown }) {
-  return <div style={{ fontSize: 12.5, color: V.text2, lineHeight: 1.8 }}>{children as never}</div>
+  return (
+    <span className={css.noteHint} tabIndex={0}>
+      说明
+      <span role="tooltip" className={css.noteTooltip}>{children as never}</span>
+    </span>
+  )
 }
 
 /* ---------- 智能体管理（生命周期 + 会话关联；按账户权限过滤） ---------- */
@@ -491,7 +499,10 @@ function RagTab({ face }: { face: AiopsRagFace }) {
   const [configOpen, setConfigOpen] = useState(false)
   const [configDraft, setConfigDraft] = useState({ platformLabel: '', apiOrigin: '', authOrigin: '', username: '', password: '', similarityThreshold: '0.4' })
   const [configSaving, setConfigSaving] = useState(false)
+  const [configTesting, setConfigTesting] = useState(false)
+  const [configTestResult, setConfigTestResult] = useState<string | null>(null)
   const [configError, setConfigError] = useState<string | null>(null)
+  useEffect(() => { setConfigTestResult(null) }, [configDraft])
 
   const runQuery = useCallback(async (targetPage: number, intent: 'query' | 'page' = 'query') => {
     const setBusyFlag = intent === 'page' ? setPaging : setQuerying
@@ -741,6 +752,7 @@ function RagTab({ face }: { face: AiopsRagFace }) {
 
   const openConfig = async () => {
     setConfigError(null)
+    setConfigTestResult(null)
     setConfigOpen(true)
     try {
       const current = await face.getSettings()
@@ -754,6 +766,27 @@ function RagTab({ face }: { face: AiopsRagFace }) {
       })
     } catch (reason: unknown) {
       setConfigError(reason instanceof Error ? reason.message : String(reason))
+    }
+  }
+
+  const testConfig = async () => {
+    if (configTesting || configSaving) return
+    setConfigTesting(true)
+    setConfigError(null)
+    setConfigTestResult(null)
+    try {
+      const result = await face.testSettings({
+        platformLabel: configDraft.platformLabel.trim(),
+        apiOrigin: configDraft.apiOrigin.trim(),
+        authOrigin: configDraft.authOrigin.trim(),
+        username: configDraft.username.trim(),
+        password: configDraft.password,
+      })
+      setConfigTestResult(result.message)
+    } catch (reason: unknown) {
+      setConfigError(reason instanceof Error ? reason.message : String(reason))
+    } finally {
+      setConfigTesting(false)
     }
   }
 
@@ -921,7 +954,7 @@ function RagTab({ face }: { face: AiopsRagFace }) {
                       void onUploadFile(file)
                     }}
                   />
-                  <span style={{ fontSize: 12, color: V.text3 }}>支持 Markdown / PDF / Word 等，≤20MB；上传后平台自动解析分块并增量更新索引。</span>
+                  <Note>支持 Markdown / PDF / Word 等，≤20MB；上传后平台自动解析分块并增量更新索引。</Note>
                 </div>
                 <div style={{ overflowY: 'auto', flex: 1, minHeight: 120 }}>
                   {docsError !== null && <div style={{ fontSize: 12.5, color: V.error, marginBottom: 10 }}>{docsError}</div>}
@@ -961,7 +994,7 @@ function RagTab({ face }: { face: AiopsRagFace }) {
               <>
                 <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
                   <Btn onClick={() => { setActiveDoc(null) }}>返回文档列表</Btn>
-                  <span style={{ fontSize: 12, color: V.text3 }}>分块是召回的最小单元；变更文档后平台增量重建分块与向量。</span>
+                  <Note>分块是召回的最小单元；变更文档后平台增量重建分块与向量。</Note>
                 </div>
                 <div style={{ overflowY: 'auto', flex: 1, minHeight: 120 }}>
                   {chunksError !== null && <div style={{ fontSize: 12.5, color: V.error, marginBottom: 10 }}>{chunksError}</div>}
@@ -1060,9 +1093,7 @@ function RagTab({ face }: { face: AiopsRagFace }) {
         <div style={{ position: 'fixed', inset: 0, background: 'rgba(15,17,21,.45)', backdropFilter: 'blur(2px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 3000 }}>
           <div style={{ ...card, width: 440, padding: '16px 18px', display: 'grid', gap: 10, boxShadow: '0 12px 40px rgba(0,0,0,.28)' }}>
             <div style={{ fontSize: 14, fontWeight: 600, color: V.text }}>平台配置</div>
-            <div style={{ fontSize: 12, color: V.text3, lineHeight: 1.7 }}>
-              RAG 知识库平台的对接参数。更换平台或迁移部署时修改；保存后即时生效（自动重新登录）。切换为非 KBMatrix 平台（如 RAGFlow）需配套对应适配包。
-            </div>
+            <Note>RAG 知识库平台的对接参数。更换平台或迁移部署时修改；保存后即时生效（自动重新登录）。切换为非 KBMatrix 平台（如 RAGFlow）需配套对应适配包。</Note>
             <label style={{ display: 'grid', gap: 4 }}>
               <span style={{ fontSize: 12, color: V.text3 }}>平台名称（展示用）</span>
               <input
@@ -1076,7 +1107,7 @@ function RagTab({ face }: { face: AiopsRagFace }) {
               <input
                 value={configDraft.apiOrigin}
                 onChange={(e) => { setConfigDraft({ ...configDraft, apiOrigin: e.target.value }) }}
-                placeholder="http://192.168.32.14:6061"
+                placeholder="http://knowledge.example.test:6061"
                 style={{ padding: '6px 10px', borderRadius: 6, border: `1px solid ${V.border}`, fontSize: 12.5, background: 'transparent', color: V.text, fontFamily: V.mono }}
               />
             </label>
@@ -1085,7 +1116,7 @@ function RagTab({ face }: { face: AiopsRagFace }) {
               <input
                 value={configDraft.authOrigin}
                 onChange={(e) => { setConfigDraft({ ...configDraft, authOrigin: e.target.value }) }}
-                placeholder="http://192.168.32.14:6060"
+                placeholder="http://knowledge.example.test:6060"
                 style={{ padding: '6px 10px', borderRadius: 6, border: `1px solid ${V.border}`, fontSize: 12.5, background: 'transparent', color: V.text, fontFamily: V.mono }}
               />
             </label>
@@ -1098,7 +1129,7 @@ function RagTab({ face }: { face: AiopsRagFace }) {
               />
             </label>
             <label style={{ display: 'grid', gap: 4 }}>
-              <span style={{ fontSize: 12, color: V.text3 }}>召回相似度阈值（0~1，低于阈值的知识不进推理链路）</span>
+              <span style={{ fontSize: 12, color: V.text3 }}>召回相似度阈值（0~1） <Note>低于阈值的知识不进入推理链路。</Note></span>
               <input
                 value={configDraft.similarityThreshold}
                 onChange={(e) => { setConfigDraft({ ...configDraft, similarityThreshold: e.target.value }) }}
@@ -1115,10 +1146,12 @@ function RagTab({ face }: { face: AiopsRagFace }) {
                 style={{ padding: '6px 10px', borderRadius: 6, border: `1px solid ${V.border}`, fontSize: 12.5, background: 'transparent', color: V.text }}
               />
             </label>
-            {configError !== null && <div style={{ fontSize: 12.5, color: V.error }}>{configError}</div>}
+            {configError !== null && <div role="alert" style={{ fontSize: 12.5, color: V.error, lineHeight: 1.6, overflowWrap: 'anywhere' }}>{configError}</div>}
+            {configTestResult !== null && <div role="status" style={{ fontSize: 12.5, color: V.success, lineHeight: 1.6 }}>{configTestResult}</div>}
             <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
-              <Btn onClick={() => { setConfigOpen(false) }}>取消</Btn>
-              <Btn primary disabled={configSaving} onClick={() => { void saveConfig() }}>{configSaving ? '保存中…' : '保存'}</Btn>
+              <Btn disabled={configTesting || configSaving} onClick={() => { void testConfig() }}>{configTesting ? '测试中…' : '测试连接'}</Btn>
+              <Btn disabled={configTesting || configSaving} onClick={() => { setConfigOpen(false) }}>取消</Btn>
+              <Btn primary disabled={configTesting || configSaving} onClick={() => { void saveConfig() }}>{configSaving ? '保存中…' : '保存'}</Btn>
             </div>
           </div>
         </div>
@@ -1192,6 +1225,9 @@ function SkillsTab({ face }: { face: AiopsSkillsFace }) {
   const [configDraft, setConfigDraft] = useState<AiopsSkillRegistryConfig>({ registryOrigin: '', namespaceId: 'public' })
   const [configError, setConfigError] = useState<string | null>(null)
   const [configSaving, setConfigSaving] = useState(false)
+  const [configTesting, setConfigTesting] = useState(false)
+  const [configTestResult, setConfigTestResult] = useState<string | null>(null)
+  useEffect(() => { setConfigTestResult(null) }, [configDraft])
 
   const runQuery = useCallback(async (targetPage: number, intent: 'query' | 'page' = 'query') => {
     const setBusyFlag = intent === 'page' ? setPaging : setQuerying
@@ -1219,6 +1255,7 @@ function SkillsTab({ face }: { face: AiopsSkillsFace }) {
 
   const openConfig = async () => {
     setConfigError(null)
+    setConfigTestResult(null)
     setConfigOpen(true)
     try {
       const current = await face.getSettings()
@@ -1226,6 +1263,24 @@ function SkillsTab({ face }: { face: AiopsSkillsFace }) {
       setConfigDraft({ registryOrigin: current.registryOrigin, namespaceId: current.namespaceId })
     } catch (reason: unknown) {
       setConfigError(reason instanceof Error ? reason.message : String(reason))
+    }
+  }
+
+  const testConfig = async () => {
+    if (configTesting || configSaving) return
+    setConfigTesting(true)
+    setConfigError(null)
+    setConfigTestResult(null)
+    try {
+      const result = await face.testSettings({
+        registryOrigin: configDraft.registryOrigin.trim(),
+        namespaceId: configDraft.namespaceId.trim(),
+      })
+      setConfigTestResult(result.message)
+    } catch (reason: unknown) {
+      setConfigError(reason instanceof Error ? reason.message : String(reason))
+    } finally {
+      setConfigTesting(false)
     }
   }
 
@@ -1367,25 +1422,21 @@ function SkillsTab({ face }: { face: AiopsSkillsFace }) {
         />
       </div>
 
-      <FuncCard name="skill 发现" kind="runtime">
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-          <Note>监听技能库（nacos）注册信息，自动扫描发现可用 skill 并按需读取 skill 定义；清单支持按名称与描述查询。关闭后清单仅显示本机已安装 skill，不再访问技能库。</Note>
-          <Switch
-            on={settings?.autoDiscover ?? true}
-            onChange={(v) => { void flipSwitch('autoDiscover', v) }}
-            label={settings?.autoDiscover === false ? '已停用' : '自动发现（监听技能库）'}
-          />
-        </div>
+      <FuncCard name="skill 发现" inline>
+        <Note>监听技能库（nacos）注册信息，自动扫描发现可用 skill 并按需读取 skill 定义；清单支持按名称与描述查询。关闭后清单仅显示本机已安装 skill，不再访问技能库。</Note>
+        <Switch
+          on={settings?.autoDiscover ?? true}
+          onChange={(v) => { void flipSwitch('autoDiscover', v) }}
+          label={settings?.autoDiscover === false ? '已停用' : '自动发现（监听技能库）'}
+        />
       </FuncCard>
-      <FuncCard name="skill 调用" kind="runtime">
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-          <Note>已安装 skill 对智能体可见并按任务意图匹配调用，解析定义文件按步骤编排执行。关闭后已安装 skill 整体转入隔离区，智能体不再命中；开启即恢复。</Note>
-          <Switch
-            on={settings?.autoInvoke ?? true}
-            onChange={(v) => { void flipSwitch('autoInvoke', v) }}
-            label={settings?.autoInvoke === false ? '已停用' : '按任务意图自动调用 skill'}
-          />
-        </div>
+      <FuncCard name="skill 调用" inline>
+        <Note>已安装 skill 对智能体可见并按任务意图匹配调用，解析定义文件按步骤编排执行。关闭后已安装 skill 整体转入隔离区，智能体不再命中；开启即恢复。</Note>
+        <Switch
+          on={settings?.autoInvoke ?? true}
+          onChange={(v) => { void flipSwitch('autoInvoke', v) }}
+          label={settings?.autoInvoke === false ? '已停用' : '按任务意图自动调用 skill'}
+        />
       </FuncCard>
 
       {configOpen && (
@@ -1397,7 +1448,7 @@ function SkillsTab({ face }: { face: AiopsSkillsFace }) {
               <input
                 value={configDraft.registryOrigin}
                 onChange={(e) => { setConfigDraft({ ...configDraft, registryOrigin: e.target.value }) }}
-                placeholder="http://192.168.10.95:9080"
+                placeholder="http://registry.example.test:9080"
                 style={{ padding: '6px 10px', borderRadius: 6, border: `1px solid ${V.border}`, fontSize: 12.5, background: 'transparent', color: V.text, fontFamily: V.mono }}
               />
             </label>
@@ -1410,10 +1461,12 @@ function SkillsTab({ face }: { face: AiopsSkillsFace }) {
                 style={{ padding: '6px 10px', borderRadius: 6, border: `1px solid ${V.border}`, fontSize: 12.5, background: 'transparent', color: V.text, fontFamily: V.mono }}
               />
             </label>
-            {configError !== null && <div style={{ fontSize: 12.5, color: V.error }}>{configError}</div>}
+            {configError !== null && <div role="alert" style={{ fontSize: 12.5, color: V.error, lineHeight: 1.6, overflowWrap: 'anywhere' }}>{configError}</div>}
+            {configTestResult !== null && <div role="status" style={{ fontSize: 12.5, color: V.success, lineHeight: 1.6 }}>{configTestResult}</div>}
             <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
-              <Btn onClick={() => { setConfigOpen(false) }}>取消</Btn>
-              <Btn primary disabled={configSaving} onClick={() => { void saveConfig() }}>{configSaving ? '保存中…' : '保存'}</Btn>
+              <Btn disabled={configTesting || configSaving} onClick={() => { void testConfig() }}>{configTesting ? '测试中…' : '测试连接'}</Btn>
+              <Btn disabled={configTesting || configSaving} onClick={() => { setConfigOpen(false) }}>取消</Btn>
+              <Btn primary disabled={configTesting || configSaving} onClick={() => { void saveConfig() }}>{configSaving ? '保存中…' : '保存'}</Btn>
             </div>
           </div>
         </div>
@@ -1512,6 +1565,8 @@ function LogsTab({ face }: { face: AiopsLogsFace }) {
   useEffect(() => { void runQuery(1, 'page') }, []) // 仅挂载时首查（静默，不亮查询按钮）；筛选变化由“查询”按钮触发
 
   const [detail, setDetail] = useState<{ row: AiopsLogRow; text: string } | null>(null)
+  const [archiveBusy, setArchiveBusy] = useState(false)
+  const [archiveError, setArchiveError] = useState<string | null>(null)
 
   const downloadJson = (name: string, value: unknown): void => {
     const blob = new Blob([`${JSON.stringify(value, null, 2)}\n`], { type: 'application/json' })
@@ -1541,6 +1596,21 @@ function LogsTab({ face }: { face: AiopsLogsFace }) {
       setError(null)
     } catch (reason: unknown) {
       setError(reason instanceof Error ? reason.message : String(reason))
+    }
+  }
+
+  const archiveWithRating = async (rating: 'accurate' | 'inaccurate'): Promise<void> => {
+    if (detail === null) return
+    setArchiveBusy(true)
+    setArchiveError(null)
+    try {
+      await face.archiveDiagnosis({ sessionId: SessionId(detail.row.sessionId), rating })
+      setDetail(null)
+      await runQuery(page, 'page')
+    } catch (reason: unknown) {
+      setArchiveError(reason instanceof Error ? reason.message : String(reason))
+    } finally {
+      setArchiveBusy(false)
     }
   }
 
@@ -1640,6 +1710,14 @@ function LogsTab({ face }: { face: AiopsLogsFace }) {
               fontSize: 12, lineHeight: 1.6, fontFamily: V.mono, color: V.text2,
               maxHeight: 320, overflow: 'auto', whiteSpace: 'pre-wrap', wordBreak: 'break-all',
             }}>{detail.text}</pre>
+            {archiveError !== null && <div role="alert" style={{ color: V.error, fontSize: 12.5 }}>{archiveError}</div>}
+            <div style={{ borderTop: `1px solid ${V.border}`, paddingTop: 10, display: 'grid', gap: 6 }}>
+              <div style={{ color: V.text2, fontSize: 12.5 }}>诊断评价并归档</div>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <Btn disabled={archiveBusy} onClick={() => { void archiveWithRating('accurate') }}>准确，归档</Btn>
+                <Btn danger disabled={archiveBusy} onClick={() => { void archiveWithRating('inaccurate') }}>不准确，归档</Btn>
+              </div>
+            </div>
             <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
               <Btn onClick={() => { face.openLogSession(detail.row.sessionId) }}>打开会话轨迹</Btn>
               <Btn onClick={() => { void exportRow(detail.row) }}>导出本条</Btn>
@@ -1830,9 +1908,7 @@ function MemoryTab({ face }: { face: AiopsMemoryFace }) {
           busy={querying || paging}
           onPage={(next) => { void runQuery(next, 'page') }}
         />
-        <div style={{ fontSize: 12, color: V.text3, marginTop: 8 }}>
-          短期记忆由智能体在形成诊断结论时经 memory_record 主动沉淀，晋升后持久保存为长期记忆；超过保留期未晋升的短期记忆自动遗忘。
-        </div>
+        <div style={{ marginTop: 8 }}><Note>短期记忆由智能体在形成诊断结论时经 memory_record 主动沉淀，晋升后持久保存为长期记忆；超过保留期未晋升的短期记忆自动遗忘。</Note></div>
       </div>
 
       <div style={card}>
@@ -1869,9 +1945,7 @@ function MemoryTab({ face }: { face: AiopsMemoryFace }) {
             />
           </span>
         </div>
-        <div style={{ fontSize: 12, color: V.text3, marginTop: 8 }}>
-          召回开启后，智能体在诊断时经 memory_recall 工具按 Top-N 主动召回长期记忆作为参考；无关问答不注入、不消耗 token。
-        </div>
+        <div style={{ marginTop: 8 }}><Note>召回开启后，智能体在诊断时经 memory_recall 工具按 Top-N 主动召回长期记忆作为参考；无关问答不注入、不消耗 token。</Note></div>
       </div>
 
       {detail !== null && (
@@ -1940,6 +2014,9 @@ function McpTab({ face }: { face: AiopsMcpFace }) {
   const [unregistering, setUnregistering] = useState<AiopsMcpServerRow | null>(null)
   const [configError, setConfigError] = useState<string | null>(null)
   const [configSaving, setConfigSaving] = useState(false)
+  const [configTesting, setConfigTesting] = useState(false)
+  const [configTestResult, setConfigTestResult] = useState<string | null>(null)
+  useEffect(() => { setConfigTestResult(null) }, [configDraft])
 
   const runQuery = useCallback(async (targetPage: number, intent: 'query' | 'page' = 'query') => {
     const setBusyFlag = intent === 'page' ? setPaging : setQuerying
@@ -1967,6 +2044,7 @@ function McpTab({ face }: { face: AiopsMcpFace }) {
 
   const openConfig = async () => {
     setConfigError(null)
+    setConfigTestResult(null)
     setConfigOpen(true)
     try {
       const current = await face.getSettings()
@@ -1974,6 +2052,25 @@ function McpTab({ face }: { face: AiopsMcpFace }) {
       setConfigDraft(current)
     } catch (reason: unknown) {
       setConfigError(reason instanceof Error ? reason.message : String(reason))
+    }
+  }
+
+  const testConfig = async () => {
+    if (configTesting || configSaving) return
+    setConfigTesting(true)
+    setConfigError(null)
+    setConfigTestResult(null)
+    try {
+      const result = await face.testSettings({
+        ...configDraft,
+        registryOrigin: configDraft.registryOrigin.trim(),
+        consoleOrigin: configDraft.consoleOrigin.trim(),
+      })
+      setConfigTestResult(result.message)
+    } catch (reason: unknown) {
+      setConfigError(reason instanceof Error ? reason.message : String(reason))
+    } finally {
+      setConfigTesting(false)
     }
   }
 
@@ -2093,7 +2190,7 @@ function McpTab({ face }: { face: AiopsMcpFace }) {
 
   return (
     <div style={{ display: 'grid', gap: 12 }}>
-      <FuncCard name="服务连接" kind="manage">
+      <FuncCard name="服务连接">
         <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 12, flexWrap: 'wrap' }}>
           <input
             value={keyword}
@@ -2124,7 +2221,7 @@ function McpTab({ face }: { face: AiopsMcpFace }) {
                 tags={[
                   { color: V.text3, text: row.transport },
                   row.connected
-                    ? { color: V.success, text: '已连接' }
+                    ? { color: V.success, text: '已连接 · 按用户授权' }
                     : { color: V.text3, text: '未连接' },
                 ]}
                 highlight={row.connected}
@@ -2147,15 +2244,13 @@ function McpTab({ face }: { face: AiopsMcpFace }) {
           onPage={(next) => { void runQuery(next, 'page') }}
         />
       </FuncCard>
-      <FuncCard name="工具调用" kind="runtime">
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-          <Note>连接后 MCP Server 的工具即时挂载到本宿主，执行引擎按推理决策自动调用，调用时按 JSON Schema 校验参数；高危工具调用前经权限审批策略强制人工确认，全程审计留痕。关闭后断开全部连接且不再允许新连接。</Note>
-          <Switch
-            on={invokeOn}
-            onChange={(v) => { void flipInvoke(v) }}
-            label={invokeOn ? '按推理决策自动调用工具' : '已停用'}
-          />
-        </div>
+      <FuncCard name="工具调用" inline>
+        <Note>运维 Copilot 与 DSH 会话统一使用此处启用的 MCP 服务。工具按当前用户权限发现；连接检测可能返回空清单。新连接在下一次创建或恢复会话时生效，断开立即禁止调用。工具参数按 JSON Schema 校验，上游核验用户权限；需要审批的操作仍由平台审批。关闭后立即断开全部连接且不允许新连接。</Note>
+        <Switch
+          on={invokeOn}
+          onChange={(v) => { void flipInvoke(v) }}
+          label={invokeOn ? '按推理决策自动调用工具' : '已停用'}
+        />
       </FuncCard>
 
       {configOpen && (
@@ -2167,7 +2262,7 @@ function McpTab({ face }: { face: AiopsMcpFace }) {
               <input
                 value={configDraft.registryOrigin}
                 onChange={(e) => { setConfigDraft({ ...configDraft, registryOrigin: e.target.value }) }}
-                placeholder="http://192.168.10.95:9080"
+                placeholder="http://registry.example.test:9080"
                 style={{ padding: '6px 10px', borderRadius: 6, border: `1px solid ${V.border}`, fontSize: 12.5, background: 'transparent', color: V.text, fontFamily: V.mono }}
               />
             </label>
@@ -2181,7 +2276,7 @@ function McpTab({ face }: { face: AiopsMcpFace }) {
               />
             </label>
             <label style={{ display: 'grid', gap: 4 }}>
-              <span style={{ fontSize: 12, color: V.text3 }}>MCP 对接 Token（连接时以 Bearer 携带）</span>
+              <span style={{ fontSize: 12, color: V.text3 }}>MCP 对接 Token <Note>连接时以 Bearer 方式携带。</Note></span>
               <input
                 type="password"
                 value={configDraft.authToken}
@@ -2190,36 +2285,43 @@ function McpTab({ face }: { face: AiopsMcpFace }) {
                 style={{ padding: '6px 10px', borderRadius: 6, border: `1px solid ${V.border}`, fontSize: 12.5, background: 'transparent', color: V.text, fontFamily: V.mono }}
               />
             </label>
-            <div style={{ borderTop: `1px solid ${V.border}`, paddingTop: 8, fontSize: 12, color: V.text3 }}>注册/注销写入所用的 Nacos 控制台账号：</div>
-            <label style={{ display: 'grid', gap: 4 }}>
-              <span style={{ fontSize: 12, color: V.text3 }}>控制台地址</span>
-              <input
-                value={configDraft.consoleOrigin}
-                onChange={(e) => { setConfigDraft({ ...configDraft, consoleOrigin: e.target.value }) }}
-                placeholder="http://192.168.10.95:8080"
-                style={{ padding: '6px 10px', borderRadius: 6, border: `1px solid ${V.border}`, fontSize: 12.5, background: 'transparent', color: V.text, fontFamily: V.mono }}
-              />
-            </label>
-            <label style={{ display: 'grid', gap: 4 }}>
-              <span style={{ fontSize: 12, color: V.text3 }}>控制台账号 / 密码</span>
-              <input
-                value={configDraft.consoleUsername}
-                onChange={(e) => { setConfigDraft({ ...configDraft, consoleUsername: e.target.value }) }}
-                placeholder="nacos"
-                style={{ padding: '6px 10px', borderRadius: 6, border: `1px solid ${V.border}`, fontSize: 12.5, background: 'transparent', color: V.text, fontFamily: V.mono }}
-              />
-              <input
-                type="password"
-                value={configDraft.consolePassword}
-                onChange={(e) => { setConfigDraft({ ...configDraft, consolePassword: e.target.value }) }}
-                placeholder="控制台密码"
-                style={{ padding: '6px 10px', borderRadius: 6, border: `1px solid ${V.border}`, fontSize: 12.5, background: 'transparent', color: V.text, fontFamily: V.mono }}
-              />
-            </label>
-            {configError !== null && <div style={{ fontSize: 12.5, color: V.error }}>{configError}</div>}
+            <details style={{ borderTop: `1px solid ${V.border}`, paddingTop: 8 }}>
+              <summary style={{ fontSize: 12, color: V.text2, cursor: 'pointer' }}>高级配置（仅添加/注销 MCP Server 时使用）</summary>
+              <div style={{ display: 'grid', gap: 10, marginTop: 10 }}>
+                <div style={{ fontSize: 12, color: V.text3 }}>Nacos 控制台账号 <Note>注册和注销 MCP Server 时写入所用的控制台账号。</Note></div>
+                <label style={{ display: 'grid', gap: 4 }}>
+                  <span style={{ fontSize: 12, color: V.text3 }}>控制台地址</span>
+                  <input
+                    value={configDraft.consoleOrigin}
+                    onChange={(e) => { setConfigDraft({ ...configDraft, consoleOrigin: e.target.value }) }}
+                    placeholder="http://nacos.example.test:8080"
+                    style={{ padding: '6px 10px', borderRadius: 6, border: `1px solid ${V.border}`, fontSize: 12.5, background: 'transparent', color: V.text, fontFamily: V.mono }}
+                  />
+                </label>
+                <label style={{ display: 'grid', gap: 4 }}>
+                  <span style={{ fontSize: 12, color: V.text3 }}>控制台账号 / 密码</span>
+                  <input
+                    value={configDraft.consoleUsername}
+                    onChange={(e) => { setConfigDraft({ ...configDraft, consoleUsername: e.target.value }) }}
+                    placeholder="nacos"
+                    style={{ padding: '6px 10px', borderRadius: 6, border: `1px solid ${V.border}`, fontSize: 12.5, background: 'transparent', color: V.text, fontFamily: V.mono }}
+                  />
+                  <input
+                    type="password"
+                    value={configDraft.consolePassword}
+                    onChange={(e) => { setConfigDraft({ ...configDraft, consolePassword: e.target.value }) }}
+                    placeholder="控制台密码"
+                    style={{ padding: '6px 10px', borderRadius: 6, border: `1px solid ${V.border}`, fontSize: 12.5, background: 'transparent', color: V.text, fontFamily: V.mono }}
+                  />
+                </label>
+              </div>
+            </details>
+            {configError !== null && <div role="alert" style={{ fontSize: 12.5, color: V.error, lineHeight: 1.6, overflowWrap: 'anywhere' }}>{configError}</div>}
+            {configTestResult !== null && <div role="status" style={{ fontSize: 12.5, color: V.success, lineHeight: 1.6 }}>{configTestResult}</div>}
             <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
-              <Btn onClick={() => { setConfigOpen(false) }}>取消</Btn>
-              <Btn primary disabled={configSaving} onClick={() => { void saveConfig() }}>{configSaving ? '保存中…' : '保存'}</Btn>
+              <Btn disabled={configTesting || configSaving} onClick={() => { void testConfig() }}>{configTesting ? '测试中…' : '测试连接'}</Btn>
+              <Btn disabled={configTesting || configSaving} onClick={() => { setConfigOpen(false) }}>取消</Btn>
+              <Btn primary disabled={configTesting || configSaving} onClick={() => { void saveConfig() }}>{configSaving ? '保存中…' : '保存'}</Btn>
             </div>
           </div>
         </div>
@@ -2233,7 +2335,7 @@ function McpTab({ face }: { face: AiopsMcpFace }) {
               <div>名称：<span style={{ fontFamily: V.mono }}>{detail.row.name}</span></div>
               <div>版本：{detail.row.version} · 协议：{detail.row.transport}</div>
               <div>端点：<span style={{ fontFamily: V.mono }}>{detail.row.url || '—'}</span></div>
-              <div>连接：{detail.row.connected ? '已连接（工具已挂载）' : '未连接'}</div>
+              <div>管理连接：{detail.row.connected ? '已连接（工具按用户权限提供）' : '未连接'}</div>
               <div style={{ marginTop: 6, borderTop: `1px solid ${V.border}`, paddingTop: 8 }}>{detail.row.description}</div>
               {detail.tools.length > 0 && (
                 <div style={{ marginTop: 6, borderTop: `1px solid ${V.border}`, paddingTop: 8 }}>
@@ -2247,7 +2349,7 @@ function McpTab({ face }: { face: AiopsMcpFace }) {
                 </div>
               )}
               {detail.tools.length === 0 && !detail.row.connected && (
-                <div style={{ marginTop: 6, borderTop: `1px solid ${V.border}`, paddingTop: 8, color: V.text3 }}>连接后显示实际工具清单。</div>
+                <div style={{ marginTop: 6, borderTop: `1px solid ${V.border}`, paddingTop: 8, color: V.text3 }}>动态挂载后显示实际工具清单。</div>
               )}
             </div>
             <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
@@ -2263,7 +2365,7 @@ function McpTab({ face }: { face: AiopsMcpFace }) {
           <div style={{ ...card, width: 440, padding: '16px 18px', display: 'grid', gap: 10, boxShadow: '0 12px 40px rgba(0,0,0,.28)' }}>
             <div style={{ fontSize: 14, fontWeight: 600, color: V.text }}>添加 MCP Server</div>
             <label style={{ display: 'grid', gap: 4 }}>
-              <span style={{ fontSize: 12, color: V.text3 }}>名称（字母数字、-、_，≤32 字符）</span>
+              <span style={{ fontSize: 12, color: V.text3 }}>名称 <Note>仅支持字母、数字、连字符和下划线，最长 32 个字符。</Note></span>
               <input
                 value={registerDraft.name}
                 onChange={(e) => { setRegisterDraft({ ...registerDraft, name: e.target.value }) }}
@@ -2276,7 +2378,7 @@ function McpTab({ face }: { face: AiopsMcpFace }) {
               <input
                 value={registerDraft.url}
                 onChange={(e) => { setRegisterDraft({ ...registerDraft, url: e.target.value }) }}
-                placeholder="http://192.168.10.95:9091/mcp"
+                placeholder="http://platform.example.test:9091/mcp"
                 style={{ padding: '6px 10px', borderRadius: 6, border: `1px solid ${V.border}`, fontSize: 12.5, background: 'transparent', color: V.text, fontFamily: V.mono }}
               />
             </label>
@@ -2298,7 +2400,7 @@ function McpTab({ face }: { face: AiopsMcpFace }) {
                 style={{ padding: '6px 10px', borderRadius: 6, border: `1px solid ${V.border}`, fontSize: 12.5, background: 'transparent', color: V.text, fontFamily: V.mono }}
               />
             </label>
-            <div style={{ fontSize: 12, color: V.text3 }}>注册时将自动握手端点发现并登记工具清单；对接 Token 取「注册中心配置」中的值。</div>
+            <Note>注册时将自动握手端点发现并登记工具清单；对接 Token 取「注册中心配置」中的值。</Note>
             {registerError !== null && <div style={{ fontSize: 12.5, color: V.error }}>{registerError}</div>}
             <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
               <Btn onClick={() => { setRegisterOpen(false) }}>取消</Btn>
@@ -2326,8 +2428,26 @@ function McpTab({ face }: { face: AiopsMcpFace }) {
   )
 }
 
+function formatDuration(ms: number | null): string {
+  if (ms === null) return '—'
+  if (ms < 1000) return `${ms} ms`
+  const minutes = ms / 60000
+  return minutes < 1 ? `${(ms / 1000).toFixed(1)} s` : `${minutes.toFixed(1)} min`
+}
+
+function OverviewTab({ face }: { face: AiopsLogsFace }) {
+  const [data, setData] = useState<import('@deepseek-ai/dsh-aiops-log-controller/types').AiopsDiagnosisOverview | undefined>()
+  const [error, setError] = useState<string | null>(null)
+  useEffect(() => { void face.diagnosisOverview().then(setData).catch((reason: unknown) => { setError(reason instanceof Error ? reason.message : String(reason)) }) }, [face])
+  if (error !== null) return <FuncCard name="诊断总览"><div style={{ color: V.error, fontSize: 13 }}>{error}</div></FuncCard>
+  if (data === undefined) return <FuncCard name="诊断总览"><div style={{ color: V.text3, fontSize: 13 }}>加载中…</div></FuncCard>
+  const accuracy = data.accuracyRate === null ? '—' : `${(data.accuracyRate * 100).toFixed(1)}%`
+  return <div style={{ display: 'grid', gap: 12 }}><div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 12 }}><div style={{ ...card, minHeight: 116, display: 'grid', alignContent: 'center', gap: 8 }}><div style={{ color: V.text3, fontSize: 13 }}>已归档诊断平均耗时</div><div style={{ color: V.brand, fontSize: 28, fontWeight: 650 }}>{formatDuration(data.averageDurationMs)}</div><div style={{ color: V.text3, fontSize: 12 }}>按首次诊断开始至会话归档计算</div></div><div style={{ ...card, minHeight: 116, display: 'grid', alignContent: 'center', gap: 8 }}><div style={{ color: V.text3, fontSize: 13 }}>故障诊断准确率</div><div style={{ color: V.success, fontSize: 28, fontWeight: 650 }}>{accuracy}</div><div style={{ color: V.text3, fontSize: 12 }}>人工评价为准确的已评价会话 / 已评价会话</div></div></div><FuncCard name="统计范围"><div style={{ color: V.text2, fontSize: 12.5, lineHeight: 1.7 }}>当前统计仅包含已归档的智能运维诊断会话；平均耗时取首次诊断开始到归档的完整生命周期，准确率仅来自归档时人工评价，未评价会话不计入准确率。</div></FuncCard></div>
+}
+
 /* ---------- 页面骨架 ---------- */
 const TABS = [
+  { key: 'overview', label: '总览', Icon: IconChecklistOutlineRegular },
   { key: 'agents', label: '智能体管理', Icon: IconAgentPresetOutlineRegular },
   { key: 'rag', label: 'RAG 管理', Icon: IconDatabaseOutlineRegular },
   { key: 'skills', label: 'skills 管理', Icon: IconSkillOutlineRegular },
@@ -2338,21 +2458,8 @@ const TABS = [
 
 type TabKey = (typeof TABS)[number]['key']
 
-type Account = { name: string; role: number }
-
-/** 平台账户共享状态：localStorage 键 + 窗口事件，与左下角账户组件（ui-settings-account）共用。 */
-const PLATFORM_KEY = 'aiops.account'
-const PLATFORM_EVENT = 'aiops-account'
-
-function readPlatformAccount(): Account | null {
-  try {
-    const raw = localStorage.getItem(PLATFORM_KEY)
-    return raw ? JSON.parse(raw) as Account : null
-  } catch { return null }
-}
-
 /** 控制台主页：六模块页签 + 卡片式内容区；账户体系统一在左下角（ui-settings-account 平台账户模式）。 */
-export function AiopsConsolePage(props: {
+export function AiopsConsolePage(props: Pick<GlobalStandardProps, 'useRemoteAccess'> & {
   t?: (key: AiopsLocaleKey) => string
   agents: AiopsAgentsFace
   logs: AiopsLogsFace
@@ -2365,46 +2472,43 @@ export function AiopsConsolePage(props: {
   // 初始页签：平台入口页跳转指定（pf_tab Cookie → consumeInitialTab），默认智能体管理
   const [tab, setTab] = useState<TabKey>(() => {
     const v = consumeInitialTab()
-    return TABS.some(x => x.key === v) ? v as TabKey : 'agents'
+    return TABS.some(x => x.key === v) ? v as TabKey : 'overview'
   })
-  const [account, setAccount] = useState<Account | null>(readPlatformAccount)
-  useEffect(() => {
-    const sync = () => { setAccount(readPlatformAccount()) }
-    window.addEventListener(PLATFORM_EVENT, sync)
-    window.addEventListener('storage', sync)
-    return () => {
-      window.removeEventListener(PLATFORM_EVENT, sync)
-      window.removeEventListener('storage', sync)
-    }
-  }, [])
+  const canAgents = props.useRemoteAccess('aiopsAgents/list')
+  const canRag = props.useRemoteAccess('aiopsRag/listBases')
+  const canSkills = props.useRemoteAccess('aiopsSkills/list')
+  const canLogs = props.useRemoteAccess('aiopsLogs/query')
+  const canMemory = props.useRemoteAccess('aiopsMemory/list')
+  const canMcp = props.useRemoteAccess('aiopsMcp/list')
+  const permissions = { overview: canLogs, agents: canAgents, rag: canRag, skills: canSkills, logs: canLogs, memory: canMemory, mcp: canMcp }
+  const visibleTabs = TABS.filter(({ key }) => permissions[key])
+  const activeTab = permissions[tab] ? tab : visibleTabs[0]?.key
 
   return (
     <div style={{ padding: '20px 24px', maxWidth: 980, margin: '0 auto', color: V.text, height: '100%', overflowY: 'auto', boxSizing: 'border-box' }}>
       <div style={{ marginBottom: 14 }}>
         <div style={{ fontSize: 18, fontWeight: 600 }}>{t?.('title') ?? '智能运维控制台'}</div>
       </div>
-      {!account ? (
-        <FuncCard name="统一账号认证" kind="manage">
+      {activeTab === undefined ? (
+        <FuncCard name="无管理权限">
           <Note>
-            智能运维控制台复用基础运维平台（资源性能监控平台）的账号体系统一认证，账户入口在左下角：
-            点击左下角"平台账户登录"，输入平台账号与口令完成登录。
-            管理员账号（如 sysadm）登录后可见全部智能体与 RAG / skills / 日志 / 记忆 / MCP 资源；
-            普通运维账号（如 osadm）登录后仅可见其所对接系统的资源，资源按账户权限自动过滤。
+            当前连接没有智能运维控制台的管理接口授权。请从接入平台重新进入；
+            如仍不可用，请联系管理员核对授权。诊断会话权限与平台配置管理权限分别校验。
           </Note>
         </FuncCard>
       ) : (
         <>
           <div style={{ display: 'flex', gap: 4, borderBottom: `1px solid ${V.border}`, marginBottom: 16 }}>
-            {TABS.map(({ key, label, Icon }) => (
+            {visibleTabs.map(({ key, label, Icon }) => (
               <button
                 key={key}
                 onClick={() => { setTab(key) }}
                 style={{
                   display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, cursor: 'pointer', whiteSpace: 'nowrap',
                   padding: '8px 14px', border: 'none', background: 'transparent',
-                  color: tab === key ? V.brand : V.text2,
-                  borderBottom: tab === key ? `2px solid ${V.brand}` : '2px solid transparent',
-                  fontWeight: tab === key ? 600 : 400,
+                  color: activeTab === key ? V.brand : V.text2,
+                  borderBottom: activeTab === key ? `2px solid ${V.brand}` : '2px solid transparent',
+                  fontWeight: activeTab === key ? 600 : 400,
                 }}
               >
                 <Icon size={15} />
@@ -2412,11 +2516,12 @@ export function AiopsConsolePage(props: {
               </button>
             ))}
           </div>
-          {tab === 'agents' ? <AgentsTab face={agentsFace} />
-            : tab === 'rag' ? <RagTab face={ragFace} />
-              : tab === 'logs' ? <LogsTab face={logsFace} />
-                : tab === 'skills' ? <SkillsTab face={skillsFace} />
-                  : tab === 'mcp' ? <McpTab face={mcpFace} />
+          {activeTab === 'overview' ? <OverviewTab face={logsFace} />
+          : activeTab === 'agents' ? <AgentsTab face={agentsFace} />
+            : activeTab === 'rag' ? <RagTab face={ragFace} />
+              : activeTab === 'logs' ? <LogsTab face={logsFace} />
+                : activeTab === 'skills' ? <SkillsTab face={skillsFace} />
+                  : activeTab === 'mcp' ? <McpTab face={mcpFace} />
                     : <MemoryTab face={memoryFace} />}
         </>
       )}

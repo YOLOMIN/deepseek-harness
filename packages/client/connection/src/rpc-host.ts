@@ -75,6 +75,7 @@ export class HostConnectionService extends Service implements HostConnectionHand
   private disposed = false
   private readonly interceptors = new Map<string, ConnectionRpcInterceptor>()
   private readonly fetchRoutes = new Map<string, RegisteredFetchRoute>()
+  private readonly browserAdmissions = new Set<(request: ConnectionTrustRequest) => PeerAdmission | undefined>()
 
   readonly allowsRemoteAuthorities: boolean
 
@@ -119,6 +120,29 @@ export class HostConnectionService extends Service implements HostConnectionHand
     }
   }
 
+  /** Register a scoped identity provider; owned invalid credentials cannot fall back to owner access. */
+  registerBrowserAdmission(admit: (request: ConnectionTrustRequest) => PeerAdmission | undefined): () => Promise<void> {
+    return this.ctx.effect(() => {
+      this.browserAdmissions.add(admit)
+      return () => { this.browserAdmissions.delete(admit) }
+    }, 'client-connection: browser admission provider')
+  }
+
+  private browserAdmission(request: ConnectionTrustRequest): PeerAdmission | undefined {
+    for (const admit of this.browserAdmissions) {
+      try {
+        const result = admit(request)
+        if (result !== undefined) {
+          if ('peer' in result && result.peer.signal.aborted) return { rejection: 401 }
+          return result
+        }
+      } catch {
+        return { rejection: 401 }
+      }
+    }
+    return undefined
+  }
+
   /** Apply the Host/Origin fence and require an authenticated live Peer. */
   requestRejection(request: ConnectionTrustRequest): ConnectionRequestRejection {
     const admission = this.admit(request)
@@ -129,11 +153,36 @@ export class HostConnectionService extends Service implements HostConnectionHand
   admit(request: ConnectionTrustRequest): PeerAdmission {
     if (!this.isTrusted(request)) return { rejection: 403 }
     if (this.disposed) return { rejection: 401 }
+    const delegated = this.browserAdmission(request)
+    if (delegated !== undefined) return delegated
     const secure = this.owner.get('webServer')?.protocol === 'https:'
     if (this.browserAuth.isAuthenticated(request, secure)) return { peer: this.browserPeer }
     const id = this.browserAuth.authenticateApi(request, secure)
     const record = id === undefined ? undefined : this.peers.get(id)
     return record === undefined ? { rejection: 401 } : { peer: record.peer }
+  }
+
+  /** Verify the deployment administrator independently of platform admission providers.
+   * @param request - trusted request carrying the DSH owner cookie.
+   * @returns whether the deployment administrator session is valid.
+   */
+  isOwnerAuthenticated(request: ConnectionTrustRequest): boolean {
+    return !this.disposed && this.isTrusted(request)
+      && this.browserAuth.isAuthenticated(request, this.owner.get('webServer')?.protocol === 'https:')
+  }
+
+  /** Exchange the deployment launch token without platform identity fallback.
+   * @param request - trusted index request containing the launch token.
+   * @param response - response owned by the authentication exchange.
+   * @returns whether a valid administrator cookie already exists.
+   */
+  authorizeOwnerIndex(request: ConnectionIndexRequest, response: ConnectionIndexResponse): boolean {
+    if (!this.isTrusted(request) || this.disposed) {
+      response.writeHead(403)
+      response.end('forbidden')
+      return false
+    }
+    return this.browserAuth.authorizeIndex(request, response, this.owner.get('webServer')?.protocol === 'https:')
   }
 
   /** Create one in-process Peer owned by the Context that read this service. */
@@ -191,6 +240,23 @@ export class HostConnectionService extends Service implements HostConnectionHand
    * Authenticate an index request; native TLS listeners mint Secure cookies.
    */
   authorizeIndex(request: ConnectionIndexRequest, response: ConnectionIndexResponse): boolean {
+    if (!this.isTrusted(request) || this.disposed) {
+      response.writeHead(this.disposed ? 401 : 403)
+      response.end('unauthorized')
+      return false
+    }
+    const delegated = this.browserAdmission(request)
+    if (delegated !== undefined) {
+      if ('peer' in delegated || delegated.publicShell === true) return true
+      if (delegated.publicIndex !== undefined) {
+        response.writeHead(200, { 'cache-control': 'no-store', 'content-type': 'text/html; charset=utf-8', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'" })
+        response.end(request.method === 'HEAD' ? undefined : delegated.publicIndex)
+        return false
+      }
+      response.writeHead(delegated.rejection, { 'cache-control': 'no-store' })
+      response.end('browser identity expired; reopen the platform console')
+      return false
+    }
     return this.browserAuth.authorizeIndex(request, response, this.ctx.get('webServer')?.protocol === 'https:')
   }
 

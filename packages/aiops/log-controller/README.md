@@ -1,15 +1,15 @@
 ---
-description: "Agent activity logs for the GAC2 operations console: session-log projection with filtered paging over the aiopsLogs namespace."
+description: "Agent activity logs for the Platform operations console: session-log projection with filtered paging over the aiopsLogs namespace."
 kind: "package-reference"
 ---
 
-# @gac2/dsh-aiops-log-controller
+# @deepseek-ai/dsh-aiops-log-controller
 
 English | [中文](README.zh.md)
 
 ## Summary
 
-Mount the agent-activity log query for the GAC2 operations console. The package projects committed session events of the console-managed agents (plus the inner A2A delegation targets) into log rows — turn boundaries, committed model output, interrupted attempts, and tool results paired with their calls — and serves filtered, paged queries through the `aiopsLogs` Remote namespace. Reads compute from the durable session logs on every query; there is no shadow store to drift, and the console's detail action opens the owning session's trace.
+Mount the agent-activity log query for the Platform operations console. The package projects committed session events of the console-managed agents (plus the inner A2A delegation targets) into log rows — turn boundaries, committed model output, interrupted attempts, and tool results paired with their calls — and serves filtered, paged queries through the `aiopsLogs` Remote namespace. Reads compute from the durable session logs on every query; there is no shadow store to drift, and the console's detail action opens the owning session's trace.
 
 ## Table of Contents
 
@@ -23,7 +23,9 @@ Mount the agent-activity log query for the GAC2 operations console. The package 
 <a id="use-this-package"></a>
 ## Use this package
 
-Mount `@gac2/dsh-aiops-log-controller` in the Web composition (see `aiops.patch.yml`) beside `@gac2/dsh-aiops-agent-controller` and the session query service. Configuration fields are `maxSessions` (newest sessions inspected per query, default 30) and `innerPresetIds` (delegation target presets also feeding the view, default `sys-agent`/`hpc-agent`). The console queries through `ctx.remote.aiopsLogs.query({ keyword, kind, fromMs, page, pageSize })` and opens the owning session's trace for details.
+Mount `@deepseek-ai/dsh-aiops-log-controller` in the Web composition (see `aiops.patch.yml`) beside `@deepseek-ai/dsh-aiops-agent-controller` and the session query service. Configuration fields are `maxSessions` (newest sessions inspected per query, default 30) and `innerPresetIds` (delegation target presets also feeding the view, default `sys-agent`/`hpc-agent`). The console queries through `ctx.remote.aiopsLogs.query({ keyword, kind, fromMs, page, pageSize })` and opens the owning session's trace for details.
+
+Diagnosis evaluation uses `aiopsLogs.archive({ sessionId, rating, note? })`. Ratings are human `accurate` / `inaccurate` judgments, never inferred from turn completion. The endpoint refuses active work and returns success only after the Session flush checkpoint. Overview covers currently archived managed sessions with recorded archive events across the complete corpus; unreviewed historical archives have no fabricated rating or duration. Duration runs from the first non-inherited turn to recorded archive time. Reopened sessions leave this aggregate until archived again.
 
 ## Model Experience
 

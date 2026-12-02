@@ -513,6 +513,13 @@ async register(definition: PresetDefinition): Promise<() => Promise<void>>
  */
 inspectCompositions(ctx?: Context): AgentPresetInspection[]
 
+/**
+ * Read one registered definition as declared, for templating by host integrations.
+ * @param id - exact preset identity.
+ * @returns the registered declaration, or undefined when no such preset exists.
+ */
+declaration(id: string): PresetDefinition | undefined
+
 /** Read every declared preset, including activation failures.
  * @returns Display metadata and loading diagnostics.
  */

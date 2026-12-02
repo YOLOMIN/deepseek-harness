@@ -3,20 +3,22 @@
  * events of the console-managed agents (plus the inner delegation targets) into
  * filterable paged rows, served through the `aiopsLogs` Remote namespace.
  *
- * @module @gac2/dsh-aiops-log-controller
+ * @module @deepseek-ai/dsh-aiops-log-controller
  */
 
 import { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import type {} from '@deepseek-ai/dsh-session-query'
-import type {} from '@gac2/dsh-aiops-agent-controller'
+import type {} from '@deepseek-ai/dsh-aiops-agent-controller'
 import { z as zod } from 'zod'
-import { SessionId } from '@deepseek-ai/dsh-session'
+import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import type {} from '@deepseek-ai/dsh-session-persistence'
 import type {} from '@deepseek-ai/dsh-agent-preset-registry'
+import type {} from '@deepseek-ai/dsh-workspace'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { effectiveAgentPreset, eventToLogRow, pairToolCall, sessionToLogRows, toolCallFacts } from './projection.ts'
-import type { AiopsLogDetail, AiopsLogPage, AiopsLogQuery, AiopsLogRow, AiopsLogRowDraft } from './types.ts'
+import type { AiopsDiagnosisArchiveRequest, AiopsDiagnosisEvaluationRequest, AiopsDiagnosisOverview, AiopsLogDetail, AiopsLogPage, AiopsLogQuery, AiopsLogRow, AiopsLogRowDraft } from './types.ts'
 
 export type * from './types.ts'
 
@@ -43,6 +45,11 @@ const querySchema = zod.object({
   pageSize: zod.number().int().min(1).max(200),
 })
 
+const evaluationSchema = zod.object({
+  rating: zod.enum(['accurate', 'inaccurate']),
+  note: zod.string().trim().max(2000).optional(),
+})
+
 const detailSchema = zod.object({
   sessionId: zod.string().min(1),
   seq: zod.number().int().min(1),
@@ -65,7 +72,7 @@ declare module '@deepseek-ai/cordis' {
  * "详情" opens the owning session's trace rather than a second log copy.
  */
 export class AiopsLogController extends TypertRemoteService {
-  static readonly inject = ['sessionQuery', 'aiopsAgentController', 'agentPresets']
+  static readonly inject = ['sessionQuery', 'aiopsAgentController', 'agentPresets', 'sessions', 'workspaceRegistry', 'sessionPersistence']
 
   private readonly config: Config
 
@@ -165,6 +172,114 @@ export class AiopsLogController extends TypertRemoteService {
     const agent = preset === undefined ? '未知智能体' : ((await this.agentNames()).get(preset) ?? preset)
     return { row: { ...projection.row, agent }, data, eventType: target.type }
   }
+
+  /**
+   * Store a human judgment without resuming a diagnosis runtime.
+   * @param input Session identifier, accuracy judgment, and optional note.
+   * @returns Confirmation after the evaluation has been durably stored.
+   */
+  @Remote({ name: 'evaluate', resources: { session: (input: AiopsDiagnosisEvaluationRequest) => input.sessionId } })
+  async evaluate(input: AiopsDiagnosisEvaluationRequest): Promise<{ evaluated: true; evaluatedAt: number }> {
+    const parsed = evaluationSchema.safeParse(input)
+    if (!parsed.success) throw invalid('input', 'Invalid diagnosis evaluation')
+    return this.writeDiagnosis(input.sessionId, async session => {
+      const evaluatedAt = Date.now()
+      session.append('aiops/diagnosis-evaluation', {
+        rating: parsed.data.rating, evaluatedAt,
+        ...(parsed.data.note === undefined ? {} : { note: parsed.data.note }),
+      })
+      return { evaluated: true, evaluatedAt }
+    })
+  }
+
+  /**
+   * Archive inactive work and durably record its human accuracy judgment.
+   * @param input Session identifier and human judgment; active work must be stopped first.
+   * @returns Durable archive timestamp, preserved when an archive request is repeated.
+   */
+  @Remote({ name: 'archive', resources: { session: (input: AiopsDiagnosisArchiveRequest) => input.sessionId } })
+  async archive(input: AiopsDiagnosisArchiveRequest): Promise<{ archived: true; archivedAt: number }> {
+    const parsed = evaluationSchema.safeParse(input)
+    if (!parsed.success) throw invalid('input', 'Invalid diagnosis evaluation')
+    if (input.stopActivity === true) throw invalid('stopActivity', 'Stop the diagnosis before evaluating and archiving it')
+    return this.writeDiagnosis(input.sessionId, async session => {
+      if (this.ctx.workspaceRegistry.archivedSessionIds.includes(session.id)) {
+        const previous = session.snapshotEvents().findLast(event => event.type === 'aiops/diagnosis-archived')
+        if (previous?.type === 'aiops/diagnosis-archived') return { archived: true, archivedAt: previous.data.archivedAt }
+      }
+      await this.ctx.workspaceRegistry.archiveSession(session.id)
+      const archivedAt = Date.now()
+      session.append('aiops/diagnosis-evaluation', {
+        rating: parsed.data.rating, evaluatedAt: archivedAt,
+        ...(parsed.data.note === undefined ? {} : { note: parsed.data.note }),
+      })
+      session.append('aiops/diagnosis-archived', { archivedAt })
+      return { archived: true, archivedAt }
+    })
+  }
+
+  private async writeDiagnosis<T>(sessionId: SessionId, operation: (session: Session) => Promise<T>): Promise<T> {
+    const live = this.ctx.sessions.get(sessionId)
+    if (live !== undefined) {
+      const result = await operation(live)
+      if (!await this.ctx.sessions.flush(live)) throw invalid('sessionId', 'Durable session storage is unavailable')
+      return result
+    }
+    await using handle = await this.ctx.sessionPersistence.open(sessionId, 'write')
+    const stored = await handle.read()
+    const session = Session.create(sessionId, stored.events, handle.header, handle.inheritedEventCount)
+    const offset = stored.events.length
+    const result = await operation(session)
+    await handle.append(session.snapshotEvents().slice(offset))
+    await handle.flush()
+    return result
+  }
+
+  /**
+   * Summarize archived managed diagnoses using human evaluations and first-turn-to-archive durations.
+   * @returns Counts and averages; rates and durations are null when no eligible samples exist.
+   */
+  @Remote('overview')
+  async overview(): Promise<AiopsDiagnosisOverview> {
+    const presets = new Set([...await this.ctx.aiopsAgentController.managedPresetIds(), ...this.config.innerPresetIds])
+    const candidates = await this.ctx.sessionQuery.listSessions()
+    const snapshots = await Promise.all(candidates.map(async (record) => {
+      try { return { record, snapshot: await this.ctx.sessionQuery.readSession(record.header.id) } } catch { return undefined }
+    }))
+    let archivedSessions = 0
+    let evaluatedSessions = 0
+    let accurateSessions = 0
+    let durationTotal = 0
+    let durationCount = 0
+    for (const entry of snapshots) {
+      if (entry === undefined) continue
+      if (!this.ctx.workspaceRegistry.archivedSessionIds.includes(entry.record.header.id)) continue
+      const preset = effectiveAgentPreset(entry.record.header.agentPreset, entry.snapshot.events)
+      if (preset === undefined || !presets.has(preset)) continue
+      let archivedAt: number | undefined
+      let startedAt: number | undefined
+      let evaluation: { rating: 'accurate' | 'inaccurate'; evaluatedAt: number } | undefined
+      for (const event of entry.snapshot.events) {
+        if (event.seq < entry.snapshot.inheritedEventCount) continue
+        if (event.type === 'turn/start' && startedAt === undefined) startedAt = event.time
+        if (event.type === 'aiops/diagnosis-evaluation') evaluation = event.data
+        if (event.type === 'aiops/diagnosis-archived') archivedAt = event.data.archivedAt
+      }
+      if (archivedAt === undefined) continue
+      archivedSessions++
+      if (evaluation !== undefined) {
+        evaluatedSessions++
+        if (evaluation.rating === 'accurate') accurateSessions++
+      }
+      if (startedAt !== undefined && archivedAt >= startedAt) {
+        durationTotal += archivedAt - startedAt
+        durationCount++
+      }
+    }
+    return { archivedSessions, evaluatedSessions, accurateSessions, averageDurationMs: durationCount === 0 ? null : Math.round(durationTotal / durationCount), accuracyRate: evaluatedSessions === 0 ? null : accurateSessions / evaluatedSessions }
+  }
+
+
 }
 
 export default AiopsLogController

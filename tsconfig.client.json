@@ -152,6 +152,8 @@
     { "path": "./packages/api/workspace-files/tsconfig.client.json" },
     { "path": "./packages/client/web" },
     { "path": "./packages/context/file-reference" },
+    { "path": "./packages/aiops/api-docs" },
+    { "path": "./packages/aiops/ui-console" },
     { "path": "./apps/web" }
   ]
 }

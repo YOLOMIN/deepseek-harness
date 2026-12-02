@@ -13,7 +13,7 @@ import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { SessionInspection } from '@deepseek-ai/dsh-session-persistence'
 import type {} from '@deepseek-ai/dsh-session-projection-cache'
 import { SessionQueryError, type SessionObservation } from '@deepseek-ai/dsh-session-query'
-import { Remote, RemoteError, TypertRemoteService, principalOf } from '@deepseek-ai/dsh-typert-protocol'
+import { Remote, RemoteError, TypertRemoteService, principalOf, type RemoteInvocation } from '@deepseek-ai/dsh-typert-protocol'
 import { canonicalClientTimeZone } from '@deepseek-ai/dsh-util-time'
 import { assertNever } from '@deepseek-ai/dsh-util-values'
 import type {} from '@deepseek-ai/dsh-api-remote-access'
@@ -74,6 +74,27 @@ export { SessionFileReferences } from './file-references.ts'
 export { SessionSkillCatalog } from './skill-catalog.ts'
 
 declare module '@deepseek-ai/cordis' {
+  interface Events {
+    /** Wrap authenticated Remote creation before resolving placement or publishing an Agent.
+     * @mode waterfall
+     * @param payload - current invocation and requested Session placement.
+     * @param next - continue creation inside the caller's execution scope.
+     */
+    'api-session/creating'(payload: { readonly invocation: RemoteInvocation; readonly request: SessionCreateRequest }, next: () => Promise<SessionCreateValue>): Promise<SessionCreateValue>
+    /** Wrap validated Remote prompt admission before resolving an Agent or recording content.
+     * @mode waterfall
+     * @param payload - current invocation and validated prompt request.
+     * @param next - continue admission inside the caller's execution scope.
+     */
+    'api-session/prompting'(payload: { readonly invocation: RemoteInvocation; readonly request: SessionPromptRequest }, next: () => Promise<SessionPromptValue>): Promise<SessionPromptValue>
+    /** Veto implicit Agent activation while retaining authorized history streaming.
+     * This synchronous hook can only reduce the caller's existing activation policy.
+     * @mode bail
+     * @param payload - exact Remote invocation and followed history address.
+     * @returns true to veto activation and keep following cold-safe; undefined to retain the built-in policy.
+     */
+    'api-session/follow-activation'(payload: { readonly invocation: RemoteInvocation; readonly request: SessionFollowRequest }): true | void
+  }
   interface Context {
     /** Host Session business API and Remote namespace owner. */
     sessionController: SessionController
@@ -299,7 +320,9 @@ export class SessionController extends TypertRemoteService {
    */
   @Remote('create')
   create(request: SessionCreateRequest): Promise<SessionCreateValue> {
-    return this.commands.create(request)
+    const invocation = this.ctx.invocation
+    if (invocation === undefined) return this.commands.create(request)
+    return this.ctx.waterfall('api-session/creating', { invocation, request }, () => this.commands.create(request))
   }
 
   /**
@@ -482,7 +505,9 @@ export class SessionController extends TypertRemoteService {
       ...(clientTimeZone === undefined ? {} : { clientTimeZone }),
       ...(principal === undefined ? {} : { principal }),
     }
-    return this.commands.prompt(request, source)
+    const invocation = this.ctx.invocation
+    if (invocation === undefined) return this.commands.prompt(request, source)
+    return this.ctx.waterfall('api-session/prompting', { invocation, request }, () => this.commands.prompt(request, source))
   }
 
   /**
@@ -535,7 +560,13 @@ export class SessionController extends TypertRemoteService {
    */
   @Remote({ mode: 'stream', resources: { session: addressedSession } })
   follow(request: SessionFollowRequest, signal: AbortSignal): AsyncIterable<SessionFollowFrame> {
-    return this.history.follow(request, signal)
+    const principal = principalOf(this.ctx.invocation)
+    const activate = principal === undefined || this.ctx.remoteAccess.decide({
+      principal, action: 'session/prompt', resources: [{ kind: 'session', id: addressedSession(request) }],
+    }).kind === 'allow'
+    const invocation = this.ctx.invocation
+    const vetoed = invocation !== undefined && this.ctx.bail('api-session/follow-activation', { invocation, request }) === true
+    return this.history.follow(request, signal, activate && !vetoed)
   }
 
   /**

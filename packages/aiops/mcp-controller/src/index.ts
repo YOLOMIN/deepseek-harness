@@ -7,26 +7,27 @@
  * token, invocation switch) persist in `aiops-mcp-registry.json` beside the
  * DSH user root and win over the plugin Config.
  *
- * @module @gac2/dsh-aiops-mcp-controller
+ * @module @deepseek-ai/dsh-aiops-mcp-controller
  */
 
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile, rename } from 'node:fs/promises'
 import { Context, Fiber } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
-import { apply as applyMcpClient, inject as mcpClientInject } from '@deepseek-ai/dsh-mcp-client'
+import { Config as McpClientConfig, apply as applyMcpClient, inject as mcpClientInject } from '@deepseek-ai/dsh-mcp-client'
 import { z as zod } from 'zod'
 import type {
-  AiopsMcpQuery, AiopsMcpRegisterInput, AiopsMcpServerDetail, AiopsMcpServerPage, AiopsMcpServerRow, AiopsMcpSettings,
+  AiopsMcpConnectionTest, AiopsMcpQuery, AiopsMcpRegisterInput,
+  AiopsMcpServerDetail, AiopsMcpServerPage, AiopsMcpServerRow, AiopsMcpSettings,
 } from './types.ts'
 
 export type * from './types.ts'
 
 /** Deployment choices for the MCP controller. */
 export interface Config {
-  /** MCP registry origin (the AI-registry adaptor port), e.g. `http://192.168.10.95:9080`. */
+  /** MCP registry origin (the AI-registry adaptor port), e.g. `http://registry.example.test:9080`. */
   registryOrigin: string
   /** Registry namespace; the deployment's servers live in `public`. */
   namespaceId: string
@@ -51,7 +52,7 @@ export const Config = z.object({
   registryOrigin: z.string().pattern(/^https?:\/\/[^\s]+$/u).required(),
   namespaceId: z.string().min(1).default('public'),
   authToken: z.string().default(''),
-  consoleOrigin: z.string().pattern(/^https?:\/\/[^\s]+$/u).default('http://192.168.10.95:8080'),
+  consoleOrigin: z.string().pattern(/^(?:https?:\/\/[^\s]+)?$/u).default(''),
   consoleUsername: z.string().default(''),
   consolePassword: z.string().default(''),
   settingsPath: z.string().min(1).default(join(homedir(), '.dsh', 'aiops-mcp-registry.json')),
@@ -105,10 +106,11 @@ interface RegistryServerList {
   readonly servers?: ReadonlyArray<{ readonly server?: RegistryServerEntry }>
 }
 
-/** One live connection: the mounted mcp-client fiber plus the handshake-observed tools. */
+/** Management-approved endpoint and handshake-observed tools. */
 interface Connection {
-  readonly fiber: Fiber
-  readonly tools: ReadonlyArray<{ readonly name: string; readonly description: string; readonly inputSchema?: unknown }>
+  readonly url: string
+  readonly token: string
+  tools: ReadonlyArray<{ readonly name: string; readonly description: string; readonly inputSchema?: unknown }>
 }
 
 declare module '@deepseek-ai/cordis' {
@@ -120,8 +122,8 @@ declare module '@deepseek-ai/cordis' {
 
 /**
  * Host owner of the `aiopsMcp` namespace. Registry reads hit `/v0/servers`
- * on every query and page locally (the surface reports no total); connection
- * state lives in memory and resets to disconnected on restart.
+ * on every query and page locally. Enabled connection names persist separately;
+ * endpoint credentials stay in settings and Agent mounts remain user-scoped.
  */
 export class AiopsMcpController extends TypertRemoteService {
   // tools 自身不使用，但动态挂载的 mcp-client 子插件的 inject 只能经本上下文解析，
@@ -130,6 +132,83 @@ export class AiopsMcpController extends TypertRemoteService {
 
   private readonly config: Config
   private readonly connections = new Map<string, Connection>()
+  private revision = 0
+  private persistence: Promise<void> = Promise.resolve()
+
+  private readonly delegatedMounts = new Map<string, Set<Fiber>>()
+
+  /** Mount management-enabled servers in the requesting Agent, never the shared Host.
+   * @param agentCtx - unpublished Agent scope.
+   * @param subject - verified user credential.
+   * @param platformOrigin - trusted origin allowed to receive the user credential.
+   * @param signal - revocable login lifetime.
+   */
+  async mountForAgent(agentCtx: Context, subject: string, platformOrigin: string, signal: AbortSignal): Promise<void> {
+    const settings = await this.effectiveSettings()
+    if (!settings.autoInvoke) return
+    for (const [name, connection] of this.connections) {
+      signal.throwIfAborted()
+      const headers: Record<string, string> = connection.token === '' ? {} : { Authorization: `Bearer ${connection.token}` }
+      const trusted = new URL(connection.url).origin === new URL(platformOrigin).origin
+      if (trusted) headers['X-SCMMS-User'] = subject
+      const tools = await this.handshake(name, connection.url, connection.token, trusted ? subject : undefined)
+      if (this.connections.get(name) !== connection) throw new Error('Managed MCP connection changed during tool discovery')
+      const discovered = new Map(connection.tools.map(tool => [tool.name, tool]))
+      for (const tool of tools) discovered.set(tool.name, tool)
+      connection.tools = [...discovered.values()]
+      const fiber = agentCtx.plugin({ name: 'mcp-client', inject: mcpClientInject, apply: applyMcpClient }, McpClientConfig({
+        transport: 'streamable-http', serverName: name, url: connection.url, headers,
+        toolCallTimeoutMs: 30_000, failOnStartupError: true,
+      }))
+      const mounts = this.delegatedMounts.get(name) ?? new Set<Fiber>()
+      this.delegatedMounts.set(name, mounts)
+      mounts.add(fiber)
+      agentCtx.effect(() => () => { mounts.delete(fiber) }, 'aiops-mcp: delegated mount bookkeeping')
+      await fiber
+      if (this.connections.get(name) !== connection) {
+        await fiber.dispose()
+        throw new Error('Managed MCP connection changed during Agent setup')
+      }
+      signal.throwIfAborted()
+    }
+  }
+
+  /** Check an exact tool against connected management servers.
+   * @param toolName - executor tool name.
+   * @returns whether an enabled server advertised the tool.
+   */
+  allowsTool(toolName: string): boolean {
+    for (const [name, connection] of this.connections) {
+      if (connection.tools.some(tool => toolName === `mcp__${name}__${tool.name}`)) return true
+    }
+    return false
+  }
+
+  private saveConnections(): Promise<void> {
+    const path = `${this.overridePath()}.connections.json`
+    const snapshot = `${JSON.stringify([...this.connections.keys()])}
+`
+    async function persist(): Promise<void> {
+      await mkdir(dirname(path), { recursive: true })
+      await writeFile(`${path}.tmp`, snapshot, { mode: 0o600 })
+      await rename(`${path}.tmp`, path)
+    }
+    const operation = this.persistence.then(persist, persist)
+    this.persistence = operation.catch(() => {})
+    return operation
+  }
+
+  /** Restore explicitly enabled connections after startup. */
+  async restoreConnections(): Promise<void> {
+    let raw: string
+    try { raw = await readFile(`${this.overridePath()}.connections.json`, 'utf8') }
+    catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return; throw error }
+    const names: unknown = JSON.parse(raw)
+    if (!Array.isArray(names) || names.some(name => typeof name !== 'string')) throw new Error('Invalid managed MCP connection state')
+    if (!(await this.effectiveSettings()).autoInvoke) return
+    for (const name of names) await this.connect({ name })
+  }
+
 
   constructor(owner: Context, config?: Config) {
     super(owner, 'aiopsMcpController', { namespace: 'aiopsMcp' })
@@ -194,19 +273,15 @@ export class AiopsMcpController extends TypertRemoteService {
   }
 
   /** GET the registry server list (a generous single page; local paging follows). */
-  private async fetchServers(): Promise<readonly RegistryServerEntry[]> {
-    const settings = await this.effectiveSettings()
+  private async fetchServers(settings?: AiopsMcpSettings): Promise<readonly RegistryServerEntry[]> {
+    const current = settings ?? await this.effectiveSettings()
     // 注册表面对 limit 上限敏感（>100 返回 500 server limit match），取最大可用值后本地分页。
-    const query = new URLSearchParams({ namespaceId: settings.namespaceId, limit: '100' })
-    const body = await this.fetchJson(`${settings.registryOrigin}/v0/servers?${query}`, 'MCP 注册中心') as RegistryServerList
+    const query = new URLSearchParams({ namespaceId: current.namespaceId, limit: '100' })
+    const body = await this.fetchJson(`${current.registryOrigin.replace(/\/$/u, '')}/v0/servers?${query}`, 'MCP 注册中心') as RegistryServerList
     return (body.servers ?? []).flatMap(entry => entry.server === undefined ? [] : [entry.server])
   }
 
-  /**
-   * GET JSON with one retry: the registry host runs under heavy load and
-   * intermittently times out or 5xx's idempotent reads, so a single retry after
-   * a short pause smooths the console without masking persistent failures.
-   */
+  /** GET JSON with one retry for transient network and server failures. */
   private async fetchJson(url: string, label: string): Promise<unknown> {
     let lastError: unknown
     for (let attempt = 0; attempt < 2; attempt++) {
@@ -214,16 +289,16 @@ export class AiopsMcpController extends TypertRemoteService {
       try {
         const response = await fetch(url, { signal: AbortSignal.timeout(this.config.requestTimeoutMs) })
         if (response.ok) return await response.json()
-        if (response.status < 500) throw upstream(String(response.status), `${label}返回 HTTP ${response.status}`)
-        lastError = upstream(String(response.status), `${label}返回 HTTP ${response.status}（远端负载过高，已自动重试）`)
+        if (response.status < 500) throw upstream(String(response.status), `${label}（${url}）返回 HTTP ${response.status}`)
+        lastError = upstream(String(response.status), `${label}（${url}）返回 HTTP ${response.status}（已重试 1 次）`)
       } catch (error: unknown) {
         if (error instanceof RemoteError) throw error
         const timeout = error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')
         lastError = upstream(
           timeout ? 'timeout' : 'unreachable',
           timeout
-            ? `${label}响应超时（>${this.config.requestTimeoutMs / 1000}s，远端负载过高，已自动重试）`
-            : `${label}不可达：${error instanceof Error ? error.message : String(error)}`,
+            ? `${label}（${url}）响应超时（>${this.config.requestTimeoutMs / 1000}s，已重试 1 次）`
+            : `${label}（${url}）不可达：${error instanceof Error ? error.message : String(error)}`,
         )
       }
     }
@@ -300,6 +375,7 @@ export class AiopsMcpController extends TypertRemoteService {
     const parsed = nameSchema.safeParse(input)
     if (!parsed.success) throw invalid('name', 'MCP Server 名称无效')
     const name = parsed.data.name
+    const revision = this.revision
     const settings = await this.effectiveSettings()
     if (!settings.autoInvoke) {
       throw new RemoteError('aiops-mcp/disabled', '自动调用已停用：请先在「工具调用」开关中开启', {})
@@ -314,8 +390,10 @@ export class AiopsMcpController extends TypertRemoteService {
     const url = AiopsMcpController.normalizeUrl(entry.remotes?.[0]?.url)
     if (url === '') throw invalid('url', `该 MCP Server 缺少可用端点：${name}`)
     const tools = await this.handshake(name, url, settings.authToken)
-    const fiber = await this.mount(name, url, settings.authToken)
-    this.connections.set(name, { fiber, tools })
+    if (revision !== this.revision) throw new Error('MCP settings changed during connection; retry')
+    this.connections.set(name, { url, token: settings.authToken, tools })
+    try { await this.saveConnections() }
+    catch (error) { await this.disconnectOne(name); throw error }
     return { connected: true, toolCount: tools.length }
   }
 
@@ -328,7 +406,9 @@ export class AiopsMcpController extends TypertRemoteService {
   async disconnect(input: { readonly name: string }): Promise<{ readonly disconnected: true }> {
     const parsed = nameSchema.safeParse(input)
     if (!parsed.success) throw invalid('name', 'MCP Server 名称无效')
+    this.revision++
     await this.disconnectOne(parsed.data.name)
+    await this.saveConnections()
     return { disconnected: true }
   }
 
@@ -394,6 +474,7 @@ export class AiopsMcpController extends TypertRemoteService {
     const body = new URLSearchParams({ namespaceId: settings.namespaceId, mcpName: name })
     await this.consoleWrite(settings, 'DELETE', '/v3/console/ai/mcp', body, name)
     await this.disconnectOne(name)
+    await this.saveConnections()
     return { unregistered: true }
   }
 
@@ -427,30 +508,34 @@ export class AiopsMcpController extends TypertRemoteService {
     }
   }
 
-  /** Login to the Nacos console once per 30 minutes and reuse the access token. */
-  private async consoleToken(settings: AiopsMcpSettings): Promise<string> {
-    if (this.consoleTokenCache !== undefined && Date.now() < this.consoleTokenCache.expiresAt) {
+  /** Login to the Nacos console once per 30 minutes; connection tests always use fresh credentials. */
+  private async consoleToken(settings: AiopsMcpSettings, cache = true): Promise<string> {
+    if (!/^https?:\/\/\S+$/u.test(settings.consoleOrigin)) {
+      throw invalid('consoleOrigin', '未配置有效的 Nacos 控制台地址：请在部署配置或 MCP 配置中填写 http(s) 地址')
+    }
+    if (cache && this.consoleTokenCache !== undefined && Date.now() < this.consoleTokenCache.expiresAt) {
       return this.consoleTokenCache.token
     }
+    const url = `${settings.consoleOrigin.replace(/\/$/u, '')}/v1/auth/login`
     let response: Response
     try {
-      response = await fetch(`${settings.consoleOrigin}/v1/auth/login`, {
+      response = await fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: new URLSearchParams({ username: settings.consoleUsername, password: settings.consolePassword }),
         signal: AbortSignal.timeout(this.config.consoleTimeoutMs),
       })
     } catch (error: unknown) {
-      throw new RemoteError('aiops-mcp/register', `控制台登录不可达：${error instanceof Error ? error.message : String(error)}`, { name: '-' })
+      throw new RemoteError('aiops-mcp/register', `控制台登录接口（${url}）不可达：${error instanceof Error ? error.message : String(error)}`, { name: '-' })
     }
     if (!response.ok) {
-      throw new RemoteError('aiops-mcp/register', `控制台登录失败：HTTP ${response.status}（请检查控制台账号密码）`, { name: '-' })
+      throw new RemoteError('aiops-mcp/register', `控制台登录接口（${url}）失败：HTTP ${response.status}（请检查控制台账号密码）`, { name: '-' })
     }
     const body = await response.json() as { accessToken?: string }
     if (body.accessToken === undefined) {
       throw new RemoteError('aiops-mcp/register', '控制台登录响应缺少 accessToken', { name: '-' })
     }
-    this.consoleTokenCache = { token: body.accessToken, expiresAt: Date.now() + 30 * 60_000 }
+    if (cache) this.consoleTokenCache = { token: body.accessToken, expiresAt: Date.now() + 30 * 60_000 }
     return body.accessToken
   }
 
@@ -464,6 +549,42 @@ export class AiopsMcpController extends TypertRemoteService {
   }
 
   /**
+   * Verify unsaved settings through the registry, a fresh console login, and
+   * initialize/tools-list handshakes of every registered endpoint. No client
+   * is mounted or disconnected, no token cache is changed, and nothing is persisted.
+   * @param input - complete registry, endpoint-token, and console settings to test.
+   * @returns the server count, total observed tool count, and a credential-free summary.
+   */
+  @Remote('testSettings')
+  async testSettings(input: AiopsMcpSettings): Promise<AiopsMcpConnectionTest> {
+    const parsed = settingsSchema.safeParse(input)
+    if (!parsed.success) throw invalid('input', `MCP 配置无效：${parsed.error.issues[0]?.message ?? 'unknown'}`)
+    const settings = {
+      ...parsed.data,
+      registryOrigin: parsed.data.registryOrigin.replace(/\/$/u, ''),
+      consoleOrigin: parsed.data.consoleOrigin.replace(/\/$/u, ''),
+    }
+    const servers = await this.fetchServers(settings)
+    if (settings.consoleUsername === '' || settings.consolePassword === '') {
+      throw invalid('console', '未配置 Nacos 控制台账号：请填写控制台账号与密码后测试')
+    }
+    await this.consoleToken(settings, false)
+    let toolCount = 0
+    for (const server of servers) {
+      const name = server.name ?? 'unknown'
+      const url = AiopsMcpController.normalizeUrl(server.remotes?.[0]?.url)
+      if (url === '') throw invalid('url', `该 MCP Server 缺少可用端点：${name}`)
+      const tools = await this.handshake(name, url, settings.authToken)
+      toolCount += tools.length
+    }
+    return {
+      serverCount: servers.length,
+      toolCount,
+      message: `连接成功：注册中心 ${servers.length} 个 MCP Server，Nacos 控制台登录成功${servers.length === 0 ? '；当前无端点需要握手' : `；全部端点握手成功，共 ${toolCount} 个工具`}`,
+    }
+  }
+
+  /**
    * Persist the settings override; later operations read it. Switching
    * invocation off disconnects every live server immediately.
    * @param input - full settings (every field required).
@@ -474,11 +595,15 @@ export class AiopsMcpController extends TypertRemoteService {
     const parsed = settingsSchema.safeParse(input)
     if (!parsed.success) throw invalid('input', `MCP 配置无效：${parsed.error.issues[0]?.message ?? 'unknown'}`)
     const previous = await this.effectiveSettings()
+    this.revision++
     await mkdir(dirname(this.overridePath()), { recursive: true })
     await writeFile(this.overridePath(), `${JSON.stringify(parsed.data, null, 2)}\n`, 'utf8')
-    if (previous.autoInvoke && !parsed.data.autoInvoke) {
+    if (!parsed.data.autoInvoke || previous.registryOrigin !== parsed.data.registryOrigin
+      || previous.namespaceId !== parsed.data.namespaceId || previous.authToken !== parsed.data.authToken) {
       for (const name of [...this.connections.keys()]) await this.disconnectOne(name)
+      await this.saveConnections()
     }
+    this.consoleTokenCache = undefined
     return parsed.data
   }
 
@@ -487,15 +612,18 @@ export class AiopsMcpController extends TypertRemoteService {
     const connection = this.connections.get(name)
     if (connection === undefined) return
     this.connections.delete(name)
-    await connection.fiber.dispose()
+    const mounts = this.delegatedMounts.get(name)
+    this.delegatedMounts.delete(name)
+    if (mounts !== undefined) await Promise.all([...mounts].map(fiber => fiber.dispose()))
   }
 
   /** MCP streamable-http handshake: initialize, then tools/list; returns the observed tools. */
-  private async handshake(name: string, url: string, token: string): Promise<Connection['tools']> {
+  private async handshake(name: string, url: string, token: string, subject?: string): Promise<Connection['tools']> {
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
       'Accept': 'application/json, text/event-stream',
       ...(token === '' ? {} : { Authorization: `Bearer ${token}` }),
+      ...(subject === undefined ? {} : { 'X-SCMMS-User': subject }),
     }
     const post = async (body: unknown, sessionId?: string): Promise<Response> => {
       try {
@@ -537,34 +665,6 @@ export class AiopsMcpController extends TypertRemoteService {
         }])
   }
 
-  /** Mount one mcp-client plugin instance for the server; returns its fiber handle. */
-  private async mount(name: string, url: string, token: string): Promise<Fiber> {
-    if (!/^[A-Za-z0-9_-]{1,32}$/u.test(name)) {
-      throw invalid('name', `MCP Server 名称不满足工具命名空间约束（[A-Za-z0-9_-]，≤32 字符）：${name}`)
-    }
-    // 动态挂载必须显式携带 inject：ctx.plugin 只认插件对象自身的 inject 声明，
-    // 模块级 export 在这里不会被合并。
-    const fiber = this.ctx.plugin({
-      name: 'mcp-client',
-      inject: mcpClientInject,
-      apply: applyMcpClient,
-    }, {
-      transport: 'streamable-http' as const,
-      serverName: name,
-      url,
-      headers: token === '' ? {} : { Authorization: `Bearer ${token}` },
-      toolCallTimeoutMs: 30_000,
-      failOnStartupError: true,
-    })
-    try {
-      await fiber
-    } catch (error: unknown) {
-      const cause = error instanceof Error && error.cause instanceof Error ? error.cause : undefined
-      const detail = [error instanceof Error ? error.message : String(error), cause?.message].filter(Boolean).join('；原因：')
-      throw new RemoteError('aiops-mcp/connect', `挂载失败：${detail}`, { name }, { cause: error })
-    }
-    return fiber
-  }
 }
 
 export default AiopsMcpController

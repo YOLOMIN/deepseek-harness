@@ -413,6 +413,33 @@ describe('AiopsRagController.searchKb local fallback', () => {
   })
 })
 
+describe('AiopsRagController.testSettings', () => {
+  it('tests unsaved credentials and reports the real base count without changing settings', async () => {
+    const { controller } = fixture()
+    const seen: string[] = []
+    stubFetch((url) => {
+      seen.push(url)
+      if (url.includes('/auth/login-local')) return LOGIN_ANSWER
+      return { json: { code: '200', data: [BASE_ENTRY] } }
+    })
+    const result = await controller.testSettings({ apiOrigin: 'http://draft-api.test', authOrigin: 'http://draft-web.test' })
+    expect(result.baseCount).toBe(1)
+    expect(seen[0]).toBe('http://draft-web.test/kb-matrix-base/v1/auth/login-local')
+    expect(seen[1]).toBe('http://draft-api.test/kb-matrix/data-infra/v1/kb-base/list-all')
+    expect((await controller.getSettings()).apiOrigin).toBe('http://kb-api.test')
+    expect(JSON.stringify(result)).not.toContain('secret')
+    expect(JSON.stringify(result)).not.toContain('tok-1')
+  })
+
+  it('returns the upstream HTTP status and network error instead of a false success', async () => {
+    const { controller } = fixture()
+    stubFetch(() => ({ status: 401, json: {} }))
+    await expect(controller.testSettings({})).rejects.toMatchObject({ code: 'aiops-rag/auth' })
+    stubFetch(() => { throw new Error('connection refused') })
+    await expect(controller.testSettings({})).rejects.toMatchObject({ code: 'aiops-rag/upstream', message: expect.stringContaining('connection refused') })
+  })
+})
+
 describe('AiopsRagSettings platform connection override', () => {
   it('connection fields override the plugin Config and reset the cached token', async () => {
     const { controller } = fixture()

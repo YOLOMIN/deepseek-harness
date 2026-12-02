@@ -5,7 +5,7 @@
  * pull-based, so unrelated questions carry zero memory overhead.
  * Named exports preserve loader injection metadata.
  *
- * @module @gac2/dsh-aiops-memory-controller/tool
+ * @module @deepseek-ai/dsh-aiops-memory-controller/tool
  */
 
 import type { Context } from '@deepseek-ai/cordis'

@@ -1,0 +1,124 @@
+// @vitest-environment jsdom
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
+import type { ComponentProps } from 'react'
+import { afterEach, expect, it, vi } from 'vitest'
+import type {} from '@deepseek-ai/dsh-aiops-agent-controller/remote'
+import type {} from '@deepseek-ai/dsh-aiops-mcp-controller/remote'
+import { apply } from '../src/client/index.ts'
+import { AuthenticatedConsole } from '../src/client/AuthenticatedConsole.tsx'
+import { AiopsConsolePage } from '../src/client/AiopsConsolePage.tsx'
+
+type Props = ComponentProps<typeof AiopsConsolePage>
+
+afterEach(() => { cleanup(); localStorage.clear(); vi.unstubAllGlobals(); delete window.__DSH_PLATFORM_AUTH_ORIGIN__ })
+
+function faces() {
+  const listAgents = vi.fn(async () => [])
+  const props = {
+    agents: {
+      listAgents, createAgent: vi.fn(), updateAgent: vi.fn(),
+      removeAgent: vi.fn(), openAgentSession: vi.fn(),
+    },
+    logs: {} as Props['logs'], memory: {} as Props['memory'],
+    skills: {} as Props['skills'], mcp: {} as Props['mcp'], rag: {} as Props['rag'],
+  }
+  return { props, listAgents }
+}
+
+it('does not trust a forged browser administrator account', () => {
+  localStorage.setItem('aiops.account', JSON.stringify({ name: 'sysadm', role: 1 }))
+  const { props, listAgents } = faces()
+  render(<AiopsConsolePage {...props} useRemoteAccess={() => false} />)
+  expect(screen.getByText('无管理权限')).toBeTruthy()
+  expect(screen.queryByRole('button', { name: '智能体管理' })).toBeNull()
+  expect(listAgents).not.toHaveBeenCalled()
+})
+
+it('uses server grants without requiring a browser account cache', async () => {
+  const { props, listAgents } = faces()
+  render(<AiopsConsolePage {...props} useRemoteAccess={action => action === 'aiopsAgents/list'} />)
+  expect(screen.getByRole('button', { name: '智能体管理' })).toBeTruthy()
+  for (const name of ['RAG 管理', 'skills 管理', '日志管理', '记忆管理', 'MCP 接口管理']) {
+    expect(screen.queryByRole('button', { name })).toBeNull()
+  }
+  await waitFor(() => { expect(listAgents).toHaveBeenCalledOnce() })
+})
+
+it('withdraws the active management tab when the server revokes access', async () => {
+  const { props, listAgents } = faces()
+  const view = render(<AiopsConsolePage {...props} useRemoteAccess={action => action === 'aiopsAgents/list'} />)
+  await waitFor(() => { expect(listAgents).toHaveBeenCalledOnce() })
+  view.rerender(<AiopsConsolePage {...props} useRemoteAccess={() => false} />)
+  expect(screen.getByText('无管理权限')).toBeTruthy()
+  expect(screen.queryByRole('button', { name: '智能体管理' })).toBeNull()
+  expect(listAgents).toHaveBeenCalledOnce()
+})
+
+it('keeps console data callbacks stable across slot renders', () => {
+  const contributions = new Map<string, { inject?: () => object }>()
+  const ctx = {
+    effect: (effect: () => unknown) => effect(),
+    locale: { register: vi.fn(), bind: () => (key: string) => key },
+    layout: {},
+    slots: {
+      inject: (_name: string, register: () => unknown) => register(),
+      register: (options: { name: string; inject?: () => object }) => { contributions.set(options.name, options) },
+    },
+  }
+  apply(ctx as never)
+  const inject = contributions.get('main')?.inject
+  expect(inject).toBeDefined()
+  const first = inject!()
+  expect(inject!()).toBe(first)
+  expect(Object.keys(first)).toEqual(['agents', 'logs', 'memory', 'skills', 'mcp', 'rag'])
+})
+
+
+it('does not mount management data without a verified platform identity', async () => {
+  window.__DSH_PLATFORM_AUTH_ORIGIN__ = 'http://gateway.example'
+  vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false })))
+  const { props, listAgents } = faces()
+  render(<AuthenticatedConsole {...props} useRemoteAccess={() => true} />)
+  await waitFor(() => expect(fetch).toHaveBeenCalled())
+  expect(screen.getByRole('status').textContent).toContain('请先')
+  expect(listAgents).not.toHaveBeenCalled()
+})
+
+it('unmounts management contents after platform identity expires', async () => {
+  window.__DSH_PLATFORM_AUTH_ORIGIN__ = 'http://gateway.example'
+  let authorized = true
+  vi.stubGlobal('fetch', vi.fn(async () => ({ ok: authorized, json: async () => ({ result: { ok: authorized } }) })))
+  const { props, listAgents } = faces()
+  render(<AuthenticatedConsole {...props} useRemoteAccess={action => action === 'aiopsAgents/list'} />)
+  await waitFor(() => expect(listAgents).toHaveBeenCalledOnce())
+  expect(screen.getByRole('button', { name: '智能体管理' })).toBeTruthy()
+  authorized = false
+  await act(async () => { window.dispatchEvent(new Event('focus')) })
+  await waitFor(() => expect(screen.queryByRole('button', { name: '智能体管理' })).toBeNull())
+  expect(screen.getByRole('status').textContent).toContain('请先')
+  expect(listAgents).toHaveBeenCalledOnce()
+})
+
+it('keeps MCP invocation guidance inside the explanation tooltip', async () => {
+  const { props } = faces()
+  props.mcp = {
+    query: vi.fn(async () => ({ total: 0, page: 1, pageSize: 10, rows: [], connectedCount: 0 })),
+    getSettings: vi.fn(async () => ({ autoInvoke: true })),
+  } as unknown as Props['mcp']
+  render(<AiopsConsolePage {...props} useRemoteAccess={action => action === 'aiopsMcp/list'} />)
+  const guidance = await screen.findByText(/运维 Copilot 与 DSH 会话统一使用此处启用的 MCP 服务/)
+  expect(guidance.getAttribute('role')).toBe('tooltip')
+  expect(guidance.parentElement?.textContent).toContain('说明')
+  expect(guidance.textContent).toContain('需要审批的操作仍由平台审批')
+})
+
+
+it('keeps setup and platform login available without mounting management data', () => {
+  window.__DSH_PLATFORM_LINKS__ = [{ name: 'Test platform', loginUrl: 'https://platform.test/api/login' }]
+  const { props, listAgents } = faces()
+  render(<AuthenticatedConsole {...props} useRemoteAccess={() => false} />)
+  expect(screen.getByRole('link', { name: '平台对接配置' }).getAttribute('href')).toBe('/platform-setup')
+  expect(screen.getByRole('link', { name: /Test platform/ }).getAttribute('href')).toBe('https://platform.test')
+  expect(listAgents).not.toHaveBeenCalled()
+  delete window.__DSH_PLATFORM_LINKS__
+})

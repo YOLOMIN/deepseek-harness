@@ -203,6 +203,8 @@ Workspace 与 Session 悬浮卡片会复制对应行被截断的值：激活 Wor
 -----
 
 <a id="model-experience"></a>
+功能插件可经 `uiWorkspace.registerArchiveHandler` 注册归档前业务交互；返回 undefined 时交给普通归档。已接管的请求只有持久化完成后才能成功，取消或失败应拒绝；注销后恢复原行为。归档失败向用户显示提示，不再仅记录浏览器日志。
+
 ## 模型体验
 
 无。该包是浏览器端 UI 插件层，不注册任何面向模型的内容。

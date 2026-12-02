@@ -327,7 +327,7 @@ function SessionTree({
 }: SessionTreeProps) {
   const panelActive = usePanelInfo(info => info.activePanelId !== null)
   const statuses = useSessionStatus(s => s)
-  // GAC2：平台账户切换时递增版本号，强制重算会话树以应用归属过滤
+  // Platform：平台账户切换时递增版本号，强制重算会话树以应用归属过滤
   const [accountVersion, setAccountVersion] = useState(0)
   useEffect(() => {
     const bump = () => setAccountVersion(v => v + 1)
@@ -388,7 +388,7 @@ function SessionTree({
       expandedGroups,
       ungroupedOrder: ungroupedSessionIds,
     }),
-    // accountVersion：平台账户切换时重算会话归属过滤（GAC2）
+    // accountVersion：平台账户切换时重算会话归属过滤（Platform）
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [list, workspaces, rowState, statuses, expandedGroups, ungroupedSessionIds, accountVersion],
   )
@@ -678,7 +678,7 @@ function SessionTree({
   }
 
   const groupRows = rootGroups.map(group => renderGroup(group, 0))
-  // GAC2：当前会话所属智能体实例徽标（随会话切换与归属落账自动跟随，无归属不显示）
+  // Platform：当前会话所属智能体实例徽标（随会话切换与归属落账自动跟随，无归属不显示）
   const currentAgentKey = current === undefined ? undefined : pfSessionAgentsRead()[current]
   return (
     <HoverCardGroup className={clsx(css.treeBody, css.wide)}>
@@ -862,7 +862,7 @@ function SearchResults({
   const panelActive = usePanelInfo(info => info.activePanelId !== null)
   const list = useSessions(s => s)
   const statuses = useSessionStatus(s => s)
-  // GAC2：平台账户切换时递增版本号，搜索结果随之重算归属过滤
+  // Platform：平台账户切换时递增版本号，搜索结果随之重算归属过滤
   const [accountVersion, setAccountVersion] = useState(0)
   useEffect(() => {
     const bump = () => setAccountVersion(v => v + 1)
@@ -887,7 +887,7 @@ function SearchResults({
       currentRemote,
       resultLimit,
     ),
-    // accountVersion：平台账户切换时重算搜索结果归属过滤（GAC2）
+    // accountVersion：平台账户切换时重算搜索结果归属过滤（Platform）
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [list, workspaces, query, archivedSessionIds, archivedFilter, statuses, currentRemote, resultLimit, accountVersion],
   )

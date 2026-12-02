@@ -42,9 +42,7 @@ function mount(
     start: vi.fn(async () => {}), cancel: vi.fn(async () => {}), signOut: vi.fn(async () => {}),
   } as AccountSectionInjected
   render(<OperationsPlatformSection {...({} as GlobalStandardProps)} {...operations}
-    useAccount={selector => selector(operations.hooks.account.getSnapshot())}
-    useTheme={selector => selector(operations.hooks.theme.getSnapshot())}
-    usePlatforms={selector => selector(operations.hooks.platforms.getSnapshot())} t={key => en[key as AccountKey]} close={() => {}} />)
+    usePlatforms={selector => selector(operations.hooks.platforms.getSnapshot())} t={key => en[key as AccountKey]} />)
   return { savePlatforms }
 }
 

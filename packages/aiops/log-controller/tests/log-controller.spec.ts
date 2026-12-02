@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest'
-import { SESSION_FORMAT_VERSION, SessionId } from '@deepseek-ai/dsh-session'
+import { describe, expect, it, vi } from 'vitest'
+import { SESSION_FORMAT_VERSION, Session, SessionId } from '@deepseek-ai/dsh-session'
 import type { SessionEvent, SessionHeader } from '@deepseek-ai/dsh-session'
 import type { SessionLogSnapshot, SessionRecord } from '@deepseek-ai/dsh-session-query'
 import { Context } from '@deepseek-ai/cordis'
@@ -191,5 +191,133 @@ describe('AiopsLogController.query', () => {
     await expect(controller.detail({ sessionId: 's-ops', seq: 99 })).rejects.toMatchObject({ code: 'aiops-logs/invalid' })
     // tool/call 不投影为日志行
     await expect(controller.detail({ sessionId: 's-ops', seq: 2 })).rejects.toMatchObject({ code: 'aiops-logs/invalid' })
+  })
+})
+
+
+describe('diagnosis evaluation and overview', () => {
+  it('does not substitute completed turns for human accuracy', async () => {
+    const { ctx, controller } = queryFixture([
+      { id: 'finished', preset: 'ops-agent', events: eventsOf(['turn/start', 'turn/end']) },
+    ])
+    ctx.provide('workspaceRegistry', { archivedSessionIds: [] } as never)
+    expect(await controller.overview()).toEqual({
+      archivedSessions: 0, evaluatedSessions: 0, accurateSessions: 0,
+      averageDurationMs: null, accuracyRate: null,
+    })
+  })
+
+  it('includes old archived sessions beyond the log query limit and excludes restored sessions', async () => {
+    const sessions = Array.from({ length: 35 }, (_, i) => {
+      const id = `rated-${i}`
+      const events: SessionEvent[] = [
+        ...eventsOf(['turn/start', 'turn/end']),
+        { type: 'aiops/diagnosis-evaluation', seq: 3, time: 5000, data: { rating: i % 2 === 0 ? 'accurate' : 'inaccurate', evaluatedAt: 5000 } } as SessionEvent,
+        { type: 'aiops/diagnosis-archived', seq: 4, time: 6000, data: { archivedAt: 6000 } } as SessionEvent,
+      ]
+      return { id, preset: 'ops-agent', events }
+    })
+    const { ctx, controller } = queryFixture(sessions)
+    ctx.provide('workspaceRegistry', { archivedSessionIds: sessions.slice(1).map(item => SessionId(item.id)) } as never)
+    expect(await controller.overview()).toEqual({
+      archivedSessions: 34, evaluatedSessions: 34, accurateSessions: 17,
+      averageDurationMs: 5000, accuracyRate: 0.5,
+    })
+  })
+
+  it('flushes archive records before returning success', async () => {
+    const { ctx, controller } = queryFixture([])
+    const calls: string[] = []
+    ctx.provide('sessions', { get: () => ({ id: SessionId('rated'), append: (type: string) => { calls.push(type) } }), flush: async () => { calls.push('flush'); return true } } as never)
+    ctx.provide('workspaceRegistry', { archivedSessionIds: [], archiveSession: async () => { calls.push('archive') } } as never)
+    const session = { id: SessionId('rated'), append: (type: string) => { calls.push(type) } }
+    await controller.archive({ sessionId: session.id, rating: 'accurate' })
+    expect(calls).toEqual(['archive', 'aiops/diagnosis-evaluation', 'aiops/diagnosis-archived', 'flush'])
+  })
+
+  it('does not record an evaluation when an active session refuses archival', async () => {
+    const { ctx, controller } = queryFixture([])
+    const append = vi.fn()
+    ctx.provide('sessions', { get: () => ({ id: SessionId('active'), append }) } as never)
+    ctx.provide('workspaceRegistry', { archivedSessionIds: [], archiveSession: async () => { throw new Error('session active') } } as never)
+    await expect(controller.archive({ sessionId: SessionId('active'), rating: 'accurate' })).rejects.toThrow('session active')
+    expect(append).not.toHaveBeenCalled()
+  })
+
+  it('does not report success when the durability checkpoint fails', async () => {
+    const { ctx, controller } = queryFixture([])
+    ctx.provide('sessions', { get: () => ({ id: SessionId('rated'), append: vi.fn() }), flush: async () => { throw new Error('disk failure') } } as never)
+    ctx.provide('workspaceRegistry', { archivedSessionIds: [], archiveSession: async () => undefined } as never)
+    await expect(controller.archive({ sessionId: SessionId('rated'), rating: 'accurate' })).rejects.toThrow('disk failure')
+  })
+
+  it('validates ratings before changing archive state', async () => {
+    const { ctx, controller } = queryFixture([])
+    const archiveSession = vi.fn()
+    ctx.provide('workspaceRegistry', { archiveSession } as never)
+    await expect(controller.archive({ sessionId: SessionId('rated'), rating: 'invalid' } as never)).rejects.toMatchObject({ code: 'aiops-logs/invalid' })
+    expect(archiveSession).not.toHaveBeenCalled()
+  })
+})
+
+
+describe('diagnosis event durability vocabulary', () => {
+  it('replays human evaluation and archive records without creating model messages', () => {
+    const original = Session.create(SessionId('diagnosis-roundtrip'))
+    original.append('turn/start', { turn: 1 })
+    original.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    original.append('aiops/diagnosis-evaluation', { rating: 'inaccurate', evaluatedAt: 5000, note: 'Human review' })
+    original.append('aiops/diagnosis-archived', { archivedAt: 6000 })
+    const events = structuredClone(original.snapshotEvents())
+    const restored = Session.create(SessionId('diagnosis-restored'), events)
+    expect(restored.snapshotEvents().slice(0, events.length)).toEqual(events)
+    expect(restored.deriveMessages()).toEqual([])
+  })
+})
+
+
+describe('cold diagnosis archival', () => {
+  it('writes cold history without activating an Agent and closes its writer', async () => {
+    const { ctx, controller } = queryFixture([])
+    const original = Session.create(SessionId('cold'))
+    original.append('turn/start', { turn: 1 })
+    original.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    const stored = [...original.snapshotEvents()]
+    const flush = vi.fn(async () => undefined)
+    const close = vi.fn(async () => undefined)
+    const open = vi.fn(async () => ({
+      header: original.header,
+      inheritedEventCount: 0,
+      read: async () => ({ events: stored }),
+      append: async (events: SessionEvent[]) => { stored.push(...events) },
+      flush,
+      [Symbol.asyncDispose]: close,
+    }))
+    ctx.provide('sessions', { get: () => undefined } as never)
+    ctx.provide('sessionPersistence', { open } as never)
+    ctx.provide('workspaceRegistry', { archivedSessionIds: [], archiveSession: async () => undefined } as never)
+    await controller.archive({ sessionId: original.id, rating: 'inaccurate', note: 'Reviewed' })
+    expect(open).toHaveBeenCalledWith(original.id, 'write')
+    expect(stored.slice(-2).map(event => event.type)).toEqual(['aiops/diagnosis-evaluation', 'aiops/diagnosis-archived'])
+    expect(flush).toHaveBeenCalledOnce()
+    expect(close).toHaveBeenCalledOnce()
+    expect(Session.create(SessionId('cold-reopened'), stored).deriveMessages()).toEqual([])
+  })
+})
+
+
+describe('repeated diagnosis archive', () => {
+  it('preserves the original archive time and rating on retry', async () => {
+    const { ctx, controller } = queryFixture([])
+    const session = Session.create(SessionId('repeat'))
+    session.append('aiops/diagnosis-evaluation', { rating: 'accurate', evaluatedAt: 4000 })
+    session.append('aiops/diagnosis-archived', { archivedAt: 5000 })
+    const before = session.seq
+    const archiveSession = vi.fn()
+    ctx.provide('sessions', { get: () => session, flush: async () => true } as never)
+    ctx.provide('workspaceRegistry', { archivedSessionIds: [session.id], archiveSession } as never)
+    expect(await controller.archive({ sessionId: session.id, rating: 'accurate' })).toEqual({ archived: true, archivedAt: 5000 })
+    expect(session.seq).toBe(before)
+    expect(archiveSession).not.toHaveBeenCalled()
   })
 })

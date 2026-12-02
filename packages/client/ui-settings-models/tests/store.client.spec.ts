@@ -571,3 +571,18 @@ it('removes the account row after sign-out and restores it after sign-in', async
   await store.load()
   expect(store.store.getSnapshot().rows[0]?.entry.provider).toBe('deepseek-account')
 })
+
+
+it('shows the allowed model catalog when global settings are denied without reading credentials', async () => {
+  const { ctx, mirror, seenRefs } = api({
+    accountAvailable: true,
+    describeSettings: async () => remoteFail('remote access: settings/describe: access denied (no-allow)'),
+  })
+  const store = new ModelsSettingsStore(ctx, settingsSchema, mirror)
+  await store.load()
+  expect(store.store.getSnapshot()).toMatchObject({
+    status: 'ready', writable: false, rows: [],
+    catalog: { groups: [{ id: 'deepseek-account', models: [{ id: 'deepseek-flash' }] }] },
+  })
+  expect(seenRefs).toEqual([])
+})

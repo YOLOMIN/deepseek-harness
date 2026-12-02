@@ -1,0 +1,167 @@
+{
+  "formatVersion": 2,
+  "roots": [
+    {
+      "key": "event:aiops/diagnosis-archived",
+      "kind": "event",
+      "event": "aiops/diagnosis-archived",
+      "surface": false,
+      "digest": "5513ce34618f9757e56b8ddabe12257fed193643534a5081b115320b67946135",
+      "schema": {
+        "root": 0,
+        "nodes": [
+          {
+            "kind": "object",
+            "properties": [
+              {
+                "name": "data",
+                "type": 1,
+                "optional": false
+              },
+              {
+                "name": "ignorable",
+                "type": 3,
+                "optional": true
+              },
+              {
+                "name": "seq",
+                "type": 2,
+                "optional": false
+              },
+              {
+                "name": "time",
+                "type": 2,
+                "optional": false
+              },
+              {
+                "name": "type",
+                "type": 4,
+                "optional": false
+              }
+            ],
+            "indices": []
+          },
+          {
+            "kind": "object",
+            "properties": [
+              {
+                "name": "archivedAt",
+                "type": 2,
+                "optional": false
+              }
+            ],
+            "indices": []
+          },
+          {
+            "kind": "primitive",
+            "type": "number"
+          },
+          {
+            "kind": "literal",
+            "value": true
+          },
+          {
+            "kind": "literal",
+            "value": "aiops/diagnosis-archived"
+          }
+        ]
+      }
+    },
+    {
+      "key": "event:aiops/diagnosis-evaluation",
+      "kind": "event",
+      "event": "aiops/diagnosis-evaluation",
+      "surface": false,
+      "digest": "fcc31f98457f9d3821458dc61151a8bdc6e8aca878dd92e782f35488473ecce6",
+      "schema": {
+        "root": 0,
+        "nodes": [
+          {
+            "kind": "object",
+            "properties": [
+              {
+                "name": "data",
+                "type": 1,
+                "optional": false
+              },
+              {
+                "name": "ignorable",
+                "type": 7,
+                "optional": true
+              },
+              {
+                "name": "seq",
+                "type": 2,
+                "optional": false
+              },
+              {
+                "name": "time",
+                "type": 2,
+                "optional": false
+              },
+              {
+                "name": "type",
+                "type": 8,
+                "optional": false
+              }
+            ],
+            "indices": []
+          },
+          {
+            "kind": "object",
+            "properties": [
+              {
+                "name": "evaluatedAt",
+                "type": 2,
+                "optional": false
+              },
+              {
+                "name": "note",
+                "type": 3,
+                "optional": true
+              },
+              {
+                "name": "rating",
+                "type": 4,
+                "optional": false
+              }
+            ],
+            "indices": []
+          },
+          {
+            "kind": "primitive",
+            "type": "number"
+          },
+          {
+            "kind": "primitive",
+            "type": "string"
+          },
+          {
+            "kind": "union",
+            "types": [
+              5,
+              6
+            ]
+          },
+          {
+            "kind": "literal",
+            "value": "accurate"
+          },
+          {
+            "kind": "literal",
+            "value": "inaccurate"
+          },
+          {
+            "kind": "literal",
+            "value": true
+          },
+          {
+            "kind": "literal",
+            "value": "aiops/diagnosis-evaluation"
+          }
+        ]
+      }
+    }
+  ],
+  "types": []
+}

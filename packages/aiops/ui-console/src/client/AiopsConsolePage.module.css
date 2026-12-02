@@ -6,6 +6,57 @@
   overflow: hidden;
 }
 
+.noteHint {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  width: fit-content;
+  flex-shrink: 0;
+  padding: 0 5px;
+  border: 1px dashed var(--dsw-alias-border-l, #e3e6ea);
+  border-radius: 4px;
+  color: var(--dsw-alias-label-tertiary, #8a94a6);
+  font-size: 11px;
+  line-height: 18px;
+  cursor: default;
+}
+
+.noteHint:focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary, #5b6ee1);
+  outline-offset: 2px;
+}
+
+.noteTooltip {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 0;
+  z-index: 5000;
+  width: 340px;
+  max-width: 80vw;
+  padding: 9px 12px;
+  border: 1px solid var(--dsw-alias-border-l, #e3e6ea);
+  border-radius: 6px;
+  background: var(--dsw-alias-bg-module-platform, #fff);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, .2);
+  color: var(--dsw-alias-label-secondary, #4a5568);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.7;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity .12s ease, visibility .12s ease;
+}
+
+.noteHint:hover .noteTooltip,
+.noteHint:focus .noteTooltip,
+.noteHint:focus-within .noteTooltip {
+  opacity: 1;
+  visibility: visible;
+}
+
 /* 记忆摘要两行截断：表格行高收敛，全文经「查看」详情与 hover tooltip 获取。 */
 .clamp2 {
   display: -webkit-box;

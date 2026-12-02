@@ -214,6 +214,7 @@
     "tests/workflow-run.e2e.ts"
   ],
   "references": [
+    { "path": "../../packages/client/ui-settings-account" },
     { "path": "../../packages/experimental/auto-review" },
     {
       "path": "../../packages/client/store"

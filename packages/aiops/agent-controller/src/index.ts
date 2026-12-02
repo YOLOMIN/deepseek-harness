@@ -9,7 +9,7 @@
  * the tool/persona composition cloned into each dynamic agent and never appears
  * in the console roster.
  *
- * @module @gac2/dsh-aiops-agent-controller
+ * @module @deepseek-ai/dsh-aiops-agent-controller
  */
 
 import { homedir } from 'node:os'
@@ -29,7 +29,7 @@ import type { AiopsAgentCreateInput, AiopsAgentRow, AiopsAgentUpdateInput } from
 export type { AgentDefinition } from './store.ts'
 export type * from './types.ts'
 
-/** Default agent seeded on first boot, per the GAC2 requirements document. */
+/** Default agent seeded on first boot, per the Platform requirements document. */
 export const DEFAULT_SEED_AGENTS: ReadonlyArray<Omit<AgentDefinition, 'createdAt' | 'updatedAt'>> = [
   {
     id: 'ops-agent',

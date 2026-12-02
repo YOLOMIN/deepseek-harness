@@ -1,0 +1,24 @@
+#!/bin/sh
+set -eu
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+unset NODE_PATH NODE_OPTIONS
+export PATH="$ROOT/runtime/bin:$PATH"
+if [ "${1:-}" = "--version" ] || [ "${1:-}" = "--help" ]; then
+  exec "$ROOT/runtime/bin/node" "$ROOT/app/node_modules/@deepseek-ai/dsh/lib/bin.js" "$@"
+fi
+: "${DSH_CONFIG_DIR:?Set DSH_CONFIG_DIR to an external configuration directory}"
+: "${DSH_HOME:?Set DSH_HOME to an external persistent data directory}"
+case "$DSH_CONFIG_DIR" in /*) ;; *) echo 'DSH_CONFIG_DIR must be absolute' >&2; exit 1;; esac
+case "$DSH_HOME" in /*) ;; *) echo 'DSH_HOME must be absolute' >&2; exit 1;; esac
+export DSH_DIAGNOSIS_WORKSPACE="${DSH_DIAGNOSIS_WORKSPACE:-$DSH_HOME/workspace}"
+mkdir -p "$DSH_HOME" "$DSH_DIAGNOSIS_WORKSPACE"
+export DSH_AGENTS_HOME="${DSH_AGENTS_HOME:-$DSH_HOME/agents}"
+export DSH_RUNTIME_ROOT="$ROOT/app"
+cd "$ROOT/app"
+if [ "$#" -gt 0 ]; then
+  exec "$ROOT/runtime/bin/node" "$ROOT/app/node_modules/@deepseek-ai/dsh/lib/bin.js" "$@"
+fi
+for file in gateway.patch.yml aiops.patch.yml; do
+  test -f "$DSH_CONFIG_DIR/$file" || { echo "Missing configuration: $DSH_CONFIG_DIR/$file" >&2; exit 1; }
+done
+exec "$ROOT/runtime/bin/node" "$ROOT/app/node_modules/@deepseek-ai/dsh/lib/bin.js" --profile web --patch "$DSH_CONFIG_DIR/gateway.patch.yml" --patch "$DSH_CONFIG_DIR/aiops.patch.yml" --host "${DSH_HOST:-127.0.0.1}" --port "${DSH_PORT:-3080}" --no-open

@@ -163,3 +163,73 @@ describe('Connection in-process Peers', () => {
     await provider.dispose()
   })
 })
+
+
+describe('Connection delegated browser admission', () => {
+  it('keeps delegated identities distinct and refuses invalid credentials before owner fallback', async () => {
+    const ctx = new Context()
+    const auth = { isAuthenticated: () => true, authenticateApi: () => undefined } as never
+    const connection = new HostConnectionService(ctx, ['localhost:3080'], auth)
+    const guest = connection.createPeer({ principal: GUEST })
+    const remove = connection.registerBrowserAdmission(request => {
+      const headers = new Headers(request.headers as Record<string, string>)
+      if (!headers.has('x-test-browser')) return undefined
+      return headers.get('x-test-browser') === 'valid' ? { peer: guest } : { rejection: 401 }
+    })
+    const request = (value?: string) => ({ headers: { host: 'localhost:3080', ...(value === undefined ? {} : { 'x-test-browser': value }) } })
+    try {
+      expect(connection.admit(request('valid'))).toEqual({ peer: guest })
+      expect(connection.admit(request('invalid'))).toEqual({ rejection: 401 })
+      expect(connection.admit(request())).toEqual({ peer: connection.browserPeer })
+      expect(connection.admit({ headers: { host: 'attacker.test', 'x-test-browser': 'valid' } })).toEqual({ rejection: 403 })
+      const writeHead = vi.fn()
+      const end = vi.fn()
+      expect(connection.authorizeIndex(request('valid'), { writeHead, end })).toBe(true)
+      expect(connection.authorizeIndex(request('invalid'), { writeHead, end })).toBe(false)
+      expect(writeHead).toHaveBeenCalledWith(401, { 'cache-control': 'no-store' })
+      await guest.dispose()
+      expect(connection.admit(request('valid'))).toEqual({ rejection: 401 })
+      await remove()
+      expect(connection.admit(request('valid'))).toEqual({ peer: connection.browserPeer })
+    } finally { await ctx.fiber.dispose() }
+  })
+})
+
+
+it('renders a public sign-in page without admitting anonymous API or socket requests', async () => {
+  const ctx = new Context()
+  const auth = { isAuthenticated: () => true, authenticateApi: () => undefined } as never
+  const connection = new HostConnectionService(ctx, ['localhost:3080'], auth)
+  connection.registerBrowserAdmission(() => ({ rejection: 401, publicIndex: '<html>Sign in</html>' }))
+  const request = { method: 'GET', headers: { host: 'localhost:3080' } }
+  const writeHead = vi.fn()
+  const end = vi.fn()
+  try {
+    expect(connection.authorizeIndex(request, { writeHead, end })).toBe(false)
+    expect(writeHead.mock.calls[0]?.[0]).toBe(200)
+    expect(end).toHaveBeenCalledWith('<html>Sign in</html>')
+    expect(connection.admit(request)).toMatchObject({ rejection: 401 })
+    expect(connection.admitConnection(request)).toMatchObject({ rejection: 401 })
+    end.mockClear()
+    connection.authorizeIndex({ ...request, method: 'HEAD' }, { writeHead, end })
+    expect(end).toHaveBeenCalledWith(undefined)
+  } finally { await ctx.fiber.dispose() }
+})
+
+
+it('serves the native public shell without granting API or socket admission', async () => {
+  const ctx = new Context()
+  const auth = { isAuthenticated: () => true, authenticateApi: () => undefined } as never
+  const connection = new HostConnectionService(ctx, ['localhost:3080'], auth)
+  connection.registerBrowserAdmission(() => ({ rejection: 401, publicShell: true }))
+  const request = { method: 'GET', headers: { host: 'localhost:3080' } }
+  const writeHead = vi.fn()
+  const end = vi.fn()
+  try {
+    expect(connection.authorizeIndex(request, { writeHead, end })).toBe(true)
+    expect(writeHead).not.toHaveBeenCalled()
+    expect(connection.admit(request)).toMatchObject({ rejection: 401 })
+    expect(connection.admitConnection(request)).toMatchObject({ rejection: 401 })
+    expect(connection.authorizeIndex({ ...request, headers: { host: 'attacker.test' } }, { writeHead, end })).toBe(false)
+  } finally { await ctx.fiber.dispose() }
+})

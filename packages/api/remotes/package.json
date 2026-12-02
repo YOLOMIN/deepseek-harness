@@ -99,11 +99,11 @@
     "@deepseek-ai/dsh-api-account-controller": "workspace:*",
     "@deepseek-ai/dsh-deepseek-account": "workspace:*",
     "@deepseek-ai/dsh-client-product-analytics": "workspace:*",
-    "@gac2/dsh-aiops-agent-controller": "workspace:*",
-    "@gac2/dsh-aiops-log-controller": "workspace:*",
-    "@gac2/dsh-aiops-memory-controller": "workspace:*",
-    "@gac2/dsh-aiops-skill-controller": "workspace:*",
-    "@gac2/dsh-aiops-mcp-controller": "workspace:*",
-    "@gac2/dsh-aiops-rag-controller": "workspace:*"
+    "@deepseek-ai/dsh-aiops-agent-controller": "workspace:*",
+    "@deepseek-ai/dsh-aiops-log-controller": "workspace:*",
+    "@deepseek-ai/dsh-aiops-memory-controller": "workspace:*",
+    "@deepseek-ai/dsh-aiops-skill-controller": "workspace:*",
+    "@deepseek-ai/dsh-aiops-mcp-controller": "workspace:*",
+    "@deepseek-ai/dsh-aiops-rag-controller": "workspace:*"
   }
 }

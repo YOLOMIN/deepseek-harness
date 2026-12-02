@@ -1,0 +1,5 @@
+#!/bin/sh
+set -eu
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+unset NODE_PATH NODE_OPTIONS
+exec "$ROOT/runtime/bin/node" "$ROOT/tools/check-config.mjs"

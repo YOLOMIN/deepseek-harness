@@ -18,6 +18,7 @@ import { remoteMethods, type PeerId, type PeerScope, type Principal, type Remote
 import TypertRegistry from '@deepseek-ai/dsh-typert-registry'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type SessionController from '../src/index.ts'
+import { SessionHistoryController } from '../src/history.ts'
 import { ApiSessionList } from '../src/list.ts'
 import type { SessionControlFrame, SessionRequestId, SessionSearchValue } from '../src/types.ts'
 import { createSessionTestController } from './test-remote.ts'
@@ -219,4 +220,85 @@ describe('Session Controller access', () => {
       code: 'remote-access/denied', details: { action: 'session/projections', reason: 'no-allow' },
     })
   })
+})
+
+it('does not activate native Agents for read-only history subscribers', async () => {
+  const { ctx, as } = await harness()
+  const held = guestPolicy(ctx, READS_SHARED)
+  const follow = vi.spyOn(SessionHistoryController.prototype, 'follow')
+  const request = { address: { kind: 'session' as const, sessionId: SHARED } }
+  const signal = new AbortController().signal
+  try {
+    as(GUEST, 'follow').sessionController.follow(request, signal)
+    expect(follow).toHaveBeenLastCalledWith(request, signal, false)
+    as(OWNER, 'follow').sessionController.follow(request, signal)
+    expect(follow).toHaveBeenLastCalledWith(request, signal, true)
+    held.push({ role: { name: 'test:prompt', resource: 'session', actions: ['session/prompt'] }, resource: { kind: 'session', id: SHARED } })
+    as(GUEST, 'follow').sessionController.follow(request, signal)
+    expect(follow).toHaveBeenLastCalledWith(request, signal, true)
+  } finally { follow.mockRestore() }
+})
+
+
+it('runs prompt admission inside the current caller execution middleware', async () => {
+  const { ctx, shared, as } = await harness()
+  const callers: Principal[] = []
+  ctx.on('api-session/prompting', async (payload, next) => {
+    callers.push(payload.invocation.peer.principal)
+    expect(payload.request.sessionId).toBe(SHARED)
+    return next()
+  })
+  await as(GUEST, 'prompt').sessionController.prompt({
+    sessionId: SHARED, requestId: 'middleware-prompt' as SessionRequestId,
+    mode: 'queue', content: [{ type: 'text', text: 'inspect node' }],
+  }, new AbortController().signal)
+  expect(callers).toEqual([GUEST])
+  expect(shared.session.snapshotEvents().some(event => event.type === 'agent/inbox/spliced')).toBe(true)
+})
+
+it('lets create middleware reject the caller before creating an Agent', async () => {
+  const { ctx, as } = await harness()
+  const before = ctx.agents.list().length
+  const dispose = ctx.on('api-session/creating', async (payload, _next) => {
+    expect(payload.invocation.peer.principal).toEqual(GUEST)
+    throw new Error('delegation required')
+  })
+  await expect(as(GUEST, 'create').sessionController.create({ cwd: '/tmp' })).rejects.toThrow('delegation required')
+  expect(ctx.agents.list()).toHaveLength(before)
+  dispose()
+})
+
+it('lets prompt middleware deny before appending user content', async () => {
+  const { ctx, shared, as } = await harness()
+  const before = shared.session.snapshotEvents().length
+  ctx.on('api-session/prompting', async () => { throw new Error('delegation revoked') })
+  await expect(as(GUEST, 'prompt').sessionController.prompt({
+    sessionId: SHARED, requestId: 'middleware-denied' as SessionRequestId,
+    mode: 'queue', content: [{ type: 'text', text: 'private prompt' }],
+  }, new AbortController().signal)).rejects.toThrow('delegation revoked')
+  expect(shared.session.snapshotEvents()).toHaveLength(before)
+})
+
+it('lets a Host veto implicit follow activation without stopping history streaming', async () => {
+  const { ctx, as } = await harness()
+  guestPolicy(ctx, READS_SHARED, {
+    role: { name: 'test:prompt', resource: 'session', actions: ['session/prompt'] }, resource: { kind: 'session', id: SHARED },
+  })
+  const follow = vi.spyOn(SessionHistoryController.prototype, 'follow')
+  const request = { address: { kind: 'session' as const, sessionId: SHARED } }
+  const signal = new AbortController().signal
+  const listener = vi.fn(({ invocation }: { invocation: RemoteInvocation }) => {
+    if (invocation.peer.principal.kind === 'test-guest') return true as const
+  })
+  const dispose = ctx.on('api-session/follow-activation', listener)
+  try {
+    as(GUEST, 'follow').sessionController.follow(request, signal)
+    expect(follow).toHaveBeenLastCalledWith(request, signal, false)
+    expect(listener).toHaveBeenCalledWith(expect.objectContaining({ invocation: expect.objectContaining({ peer: expect.objectContaining({ principal: GUEST }) }), request }))
+    as(OWNER, 'follow').sessionController.follow(request, signal)
+    expect(follow).toHaveBeenLastCalledWith(request, signal, true)
+    dispose()
+    as(GUEST, 'follow').sessionController.follow(request, signal)
+    expect(follow).toHaveBeenLastCalledWith(request, signal, true)
+  } finally { dispose(); follow.mockRestore() }
 })

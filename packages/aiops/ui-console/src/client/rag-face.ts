@@ -5,13 +5,14 @@
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 // Type-only: pulls the ctx.remote merge into this program.
 import type {} from '@deepseek-ai/dsh-api-remotes/client'
-import type {} from '@gac2/dsh-aiops-rag-controller/remote'
+import type {} from '@deepseek-ai/dsh-aiops-rag-controller/remote'
 import type {
-  AiopsRagBaseCreateInput, AiopsRagBasePage, AiopsRagBaseQuery, AiopsRagBaseUpdateInput, AiopsRagChunkUpdateInput, AiopsRagSettings,
+  AiopsRagBaseCreateInput, AiopsRagBasePage, AiopsRagBaseQuery,
+  AiopsRagBaseUpdateInput, AiopsRagChunkUpdateInput, AiopsRagConnectionTest, AiopsRagSettings,
   AiopsRagChunkPage, AiopsRagChunkQuery,
   AiopsRagDocumentPage, AiopsRagDocumentQuery,
   AiopsRagModelOption, AiopsRagSearchHit,
-} from '@gac2/dsh-aiops-rag-controller/types'
+} from '@deepseek-ai/dsh-aiops-rag-controller/types'
 
 /** RAG tab data and action surface injected by the plugin apply closure. */
 export interface AiopsRagFace {
@@ -29,6 +30,8 @@ export interface AiopsRagFace {
   getSettings: () => Promise<AiopsRagSettings>
   /** Persist one recall-settings patch. */
   saveSettings: (input: Partial<AiopsRagSettings>) => Promise<AiopsRagSettings>
+  /** Verify the supplied connection without persisting it. */
+  testSettings: (input: Partial<AiopsRagSettings>) => Promise<AiopsRagConnectionTest>
   /** Delete knowledge bases by id batch. */
   deleteBase: (ids: readonly string[]) => Promise<void>
   /** Page documents of one knowledge base. */
@@ -64,6 +67,7 @@ export function createAiopsRagFace(ctx: ClientContext): AiopsRagFace {
     updateChunk: async (input) => { unwrap(await ctx.remote.aiopsRag.updateChunk(input)) },
     getSettings: async () => unwrap(await ctx.remote.aiopsRag.getSettings()),
     saveSettings: async input => unwrap(await ctx.remote.aiopsRag.saveSettings(input)),
+    testSettings: async input => unwrap(await ctx.remote.aiopsRag.testSettings(input)),
     deleteBase: async (ids) => { unwrap(await ctx.remote.aiopsRag.deleteBase({ ids })) },
     pageDocuments: async input => unwrap(await ctx.remote.aiopsRag.pageDocuments(input)),
     uploadDocument: async (kbId, fileName, contentBase64) => {

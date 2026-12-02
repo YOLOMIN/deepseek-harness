@@ -1,5 +1,5 @@
 {
-  "name": "@gac2/dsh-aiops-mcp-controller",
+  "name": "@deepseek-ai/dsh-aiops-mcp-controller",
   "description": "AIOps MCP server management: Nacos MCP-registry listing plus live connect/disconnect of streamable-http MCP servers, over the aiopsMcp browser namespace",
   "version": "0.1.0",
   "private": true,

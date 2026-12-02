@@ -1,0 +1,31 @@
+- insert:
+    - id: gateway-group
+      name: cordis:group
+      group: true
+      isolate:
+        webServer: true
+      config:
+        - id: gateway-webserver
+          name: '@deepseek-ai/dsh-host-webserver'
+          config:
+            host: !!js process.env.DSH_GATEWAY_HOST || "127.0.0.1"
+            port: !!js Number(process.env.DSH_GATEWAY_PORT || "3081")
+        - id: gateway
+          name: '@deepseek-ai/dsh-gateway'
+          config:
+            nativeExecutionEnabled: true
+            workspaceName: !!js process.env.DSH_PLATFORM_NAME || "平台运维"
+            mcpServerName: !!js process.env.DSH_PLATFORM_MCP_NAME || "platform-ops"
+            mcpPath: !!js process.env.DSH_PLATFORM_MCP_PATH || "/mcp"
+            platformOrigin: !!js process.env.DSH_PLATFORM_ORIGIN || ""
+            dshRoot: !!js process.env.DSH_RUNTIME_ROOT
+            sessionCwd: !!js process.env.DSH_DIAGNOSIS_WORKSPACE
+            historyPath: !!js process.env.DSH_HOME + "/gateway/history.json"
+            acpPatchPath: !!js process.env.DSH_CONFIG_DIR + "/aiops-headless.patch.yml"
+            identityPath: /api/aiops/identity
+            browserTarget: !!js process.env.DSH_CONSOLE_ORIGIN || ""
+            permission: ask
+            sandboxMode: read-only
+            platformBearerToken: !!js process.env.DSH_PLATFORM_SERVICE_TOKEN || ""
+            gatewayUserIdleTimeoutMs: !!js Number(process.env.DSH_GATEWAY_USER_IDLE_TIMEOUT_MS || 28800000)
+            gatewayAuthTokens: !!js (process.env.DSH_GATEWAY_AUTH_TOKENS || "").split(",").map(value => value.trim()).filter(Boolean)

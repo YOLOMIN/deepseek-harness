@@ -2,10 +2,11 @@
  * Wire vocabulary of the aiopsLogs Remote namespace: agent activity log rows,
  * filterable paged queries, and the failure taxonomy.
  *
- * @module @gac2/dsh-aiops-log-controller/types
+ * @module @deepseek-ai/dsh-aiops-log-controller/types
  */
 
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
 
 /** Log category discriminator; the console localizes the labels. */
 export type AiopsLogKind = 'run' | 'model' | 'tool' | 'decision'
@@ -72,5 +73,42 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
   interface RemoteErrorDetailsMap {
     /** Malformed query input; the field names the first offending member. */
     'aiops-logs/invalid': { readonly field: string }
+  }
+}
+
+/** Human assessment of whether a diagnosis was accurate. */
+export type AiopsDiagnosisRating = 'accurate' | 'inaccurate'
+
+/** Human judgment attached to an existing diagnosis session. */
+export interface AiopsDiagnosisEvaluationRequest {
+  readonly sessionId: SessionId
+  readonly rating: AiopsDiagnosisRating
+  readonly note?: string
+}
+
+/** Evaluation submitted when archiving an inactive diagnosis session. */
+export interface AiopsDiagnosisArchiveRequest extends AiopsDiagnosisEvaluationRequest { readonly stopActivity?: boolean }
+
+/** Confirmation returned after the human evaluation has been persisted. */
+export interface AiopsDiagnosisEvaluationValue {
+  readonly evaluated: true
+  readonly evaluatedAt: number
+}
+
+/** Counts and metrics from archived diagnoses; unavailable averages and rates are null. */
+export interface AiopsDiagnosisOverview {
+  readonly archivedSessions: number
+  readonly evaluatedSessions: number
+  readonly accurateSessions: number
+  readonly averageDurationMs: number | null
+  readonly accuracyRate: number | null
+}
+
+declare module '@deepseek-ai/dsh-session/types' {
+  interface SessionEventMap {
+    /** Records a human accuracy judgment and its epoch-millisecond submission time, with an optional explanation. */
+    'aiops/diagnosis-evaluation': { readonly rating: AiopsDiagnosisRating; readonly evaluatedAt: number; readonly note?: string }
+    /** Records successful diagnosis archival at an epoch-millisecond time used as the diagnostic duration endpoint. */
+    'aiops/diagnosis-archived': { readonly archivedAt: number }
   }
 }

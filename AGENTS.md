@@ -112,13 +112,21 @@ If a required `gh`, `pnpm`, build, test, or generator command fails because the 
 
 ### Run relevant checks locally
 
-Before pushing, follow [dsh-pre-push-checks](.agents/skills/dsh-pre-push-checks/SKILL.md); report only commands run. After `gh stack sync`, validate immediately; do not merge before checks pass.
+Before pushing, use [dsh-pre-push-checks](.agents/skills/dsh-pre-push-checks/SKILL.md); report only commands run. After `gh stack sync`, validate immediately; do not merge before checks pass.
 
 - Match evidence to the surface: focused behavior tests, model/user-output snapshots, `doc-sync` for docs, built smokes for published paths, and real-API e2e for providers.
 - Never default to the full suite or repeat a passing check for commit or push. CI owns exhaustive coverage and the platform matrix; rehearse all locally only by explicit request, for CI diagnosis, or for an irreducibly repository-wide change.
 - `test:coverage`, not `test`, is the CI coverage gate ([why](docs/testing.md)).
 - Develop with `build:artifacts`; before claiming completion, run `build:check` after the latest `build:artifacts`, or `build` ([layout](docs/development.md#typescript-project-layout)).
 - **Web browser automation and GIF recording:** launch with `pnpm dsh web --patch apps/web/tests/pin-browse-picker.overlay.yml` to use the [in-page directory picker](apps/web/tests/pin-browse-picker.overlay.yml); omit this override only when testing native picker behavior explicitly.
+
+### 开发环境部署与验收（必需）
+
+- 修改运行时代码或配置后，必须完成相关测试、标准构建、开发环境重新部署及部署后验证；源码检查或构建成功不能代替部署验收。纯文档变更无需重启服务。
+- 本项目开发机为 `192.168.60.124`，DSH 仓库为 `/root/code/deepseek-harness`；部署前确认实际服务单元、启动命令、工作目录、产物位置及配置来源，禁止仅凭源码路径推断运行版本。
+- 已授权在该开发环境部署本次改动：按实际部署流程更新产物并重启或重载受影响服务，确认新进程或新版本确实生效。部署前准备回退方式，保护现有数据、凭据及无关改动；生产环境、其他机器及破坏性操作仍需单独授权。
+- 部署后必须检查服务状态、健康接口和启动日志，并在实际运行环境复测用户原始场景及相关鉴权、权限隔离、审批或执行闭环；仅返回 HTTP 200 不算业务验收。每次部署须执行并记录冒烟结果：匿名访问拒绝、有效身份接入、真实会话与工具调用及受限账户越权拒绝；涉及入口改动时另验证票据兑换、浏览器登录及失效撤销。使用安全测试对象，不擅自下发有破坏性的操作。
+- 任一步骤失败或受阻时，不得标记完成；明确区分源码、测试、构建、部署及业务验证状态，说明失败原因和剩余工作。最终回复报告目标机器、部署服务、版本生效证据和实际测试结果，不输出凭据。
 
 ## Secrets / .env
 
@@ -128,7 +136,7 @@ Real-API tests/demos read `DEEPSEEK_API_KEY`, optional `DEEPSEEK_BASE_URL`, and 
 
 ## Conventions
 
-- Packages use `@deepseek-ai/dsh-<name>`; vendor is [rescoped](docs/rescope.md) and `private: true`. Harness packages declare `@deepseek-ai/cordis` in `peerDependencies`/`devDependencies`. Workspace dependency sections use DSH `workspace:*`, vendor/native `workspace:~` ([rules](.agents/notes/implemented/process/2026-08-10-npm-release-sequences.md)).
+- Packages: `@deepseek-ai/dsh-<name>`; vendor is [rescoped](docs/rescope.md) and `private: true`. Harness packages declare `@deepseek-ai/cordis` in `peerDependencies`/`devDependencies`. Workspace dependency sections use DSH `workspace:*`, vendor/native `workspace:~` ([rules](.agents/notes/implemented/process/2026-08-10-npm-release-sequences.md)).
 - ESM everywhere (`"type": "module"`). Use package names across packages and `.ts` in local relative imports. Config subprocesses run built `lib/` under plain Node; source regressions use their declared launcher ([testing policy](docs/testing.md#test-subprocess-launch-modes)). The `dsh` CLI source launch runs through tsx's ESM-only hook (`node --import tsx/esm`); modules it reaches must stay ESM (no CJS-only exports) — Node's native TypeScript modes are unavailable across the engines range ([source-launch contract](.agents/notes/implemented/architecture/2026-07-29-dsh-source-launch-tsx-esm.md)). Raw/Web `cordis.yml` bare plugins must appear in their resolver manifest's `dependencies`; `verify-cordis-config` enforces it.
 - **Registrations are effects**: every contribution goes through `ctx.effect()` / `ctx.on()`; a registry's `register()` returns the disposer.
 - **Typed events use declaration merging** and merge-extensible maps. Event JSDoc needs `@mode` and payload `@param`. Public service methods document parameters and non-void returns. `SessionEventMap` members are required-on-read unless the envelope carries `ignorable: true`. Bump `SESSION_FORMAT_VERSION` only when existing discriminators cannot prevent unsafe interpretation; same-version changes require safe reader behavior ([review](.agents/notes/implemented/process/2026-10-08-session-reader-compatibility-review.md)).
@@ -183,3 +191,19 @@ Docs accompany every code change: update affected README and JSDoc contracts tog
 ## Vendoring policy
 
 `vendor/` packages are pinned source copies (manifest with upstream SHAs in [vendor/README.md](vendor/README.md)). Update via the sync procedure there; re-apply or retire the logged local modifications; rerun `pnpm run test && pnpm run build`.
+- **Readability:** explicit names; avoid hidden fallbacks and duplication.
+
+
+## 公司编码规范与可维护性
+
+- 本项目遵循宿主机 `E:/项目/广汽二期/项目落地/智能运维/编码规范/` 中的《QKY GF3320-2025 JavaScript语言编程规范》《Go语言编程规范》和《WEB安全编码规范（KYZG-OS.KSOS-008-V1.1）》；JavaScript 规则同样用于 TypeScript 和 Vue 脚本。
+- 业务流程、事件处理、鉴权和持久化操作优先使用语义明确的具名函数或类方法；不要把多步骤业务压缩成匿名回调、立即执行函数、连续嵌套三元表达式或单行长函数。短小的数组变换和框架要求的回调可保留箭头函数；这不代表公司规范禁止所有箭头函数。
+- 单一职责，清晰命名，先处理错误再进入正常流程；跨平台来源从已校验配置解析，禁止信任浏览器自报的平台身份。接口必须在服务端校验身份、资源归属和权限，错误要向使用者明确反馈，不得只写控制台日志。
+- 修改后检查相关注释、接口说明与测试，按既定要求构建、部署并执行真实场景验收；不得将源码改完等同于功能交付。
+
+## 开发联调与产物隔离
+
+- 开发机为 `192.168.60.124`；集中运维平台地址为 `http://192.168.60.124:9091`，联调账户为 `sysadm`。密码由开发机仓库外的 `/root/.config/scmms-development/platform-test-account.json` 管理（目录 0700、文件 0600）；仅在用户授权的登录验证中读取，不得写入源码、日志、截图说明或交付包，不得将 SSH 密码当作平台密码。
+- Git 仓库仅纳入源码、测试、依赖清单和锁文件、构建/部署脚本及无秘密的配置模板。编译产物、依赖安装目录、缓存、日志、运行数据、部署副本和交付归档不得提交；部署脚本源码不属于部署产物。
+- 生成产物统一隔离到 `/root/scmms-artifacts/<repository>/`；构建脚本使用固定相对输出时可保留被 Git 忽略的兼容路径。依赖及编译输出迁移必须验证模块解析、标准构建和实际服务，不可只移动目录或修改忽略规则后声称完成隔离。 开发兼容链接固定指向仓库外的 development-workspace，不得指向会被交付脚本重建的 build/workspace；根 node_modules 保留空容器和 pnpm 必需的任务状态目录，实际依赖以链接外置。 pnpm 安装在真实 development-workspace 中执行并同步依赖清单和锁文件；不得在外置 node_modules 兼容链接路径执行安装或关闭包管理器安全检查。
+- 改动后须执行相关测试、标准构建、开发环境部署及真实场景复测。平台通过 Gin 启动加载首页模板，更新前端后须重启 `scmms-server` 并核对 HTTP 首页与部署文件一致；重启会影响登录状态，验收需重新登录。

@@ -6,10 +6,10 @@
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 // Type-only: pulls the ctx.remote merge into this program.
 import type {} from '@deepseek-ai/dsh-api-remotes/client'
-import type {} from '@gac2/dsh-aiops-mcp-controller/remote'
+import type {} from '@deepseek-ai/dsh-aiops-mcp-controller/remote'
 import type {
-  AiopsMcpQuery, AiopsMcpRegisterInput, AiopsMcpServerDetail, AiopsMcpServerPage, AiopsMcpSettings,
-} from '@gac2/dsh-aiops-mcp-controller/types'
+  AiopsMcpConnectionTest, AiopsMcpQuery, AiopsMcpRegisterInput, AiopsMcpServerDetail, AiopsMcpServerPage, AiopsMcpSettings,
+} from '@deepseek-ai/dsh-aiops-mcp-controller/types'
 
 /** MCP tab data and action surface injected by the plugin apply closure. */
 export interface AiopsMcpFace {
@@ -29,6 +29,8 @@ export interface AiopsMcpFace {
   getSettings: () => Promise<AiopsMcpSettings>
   /** Persist the settings override; later operations use it immediately. */
   saveSettings: (input: AiopsMcpSettings) => Promise<AiopsMcpSettings>
+  /** Verify registry, console login and server handshakes without persisting or mounting. */
+  testSettings: (input: AiopsMcpSettings) => Promise<AiopsMcpConnectionTest>
 }
 
 function unwrap<T>(result: { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: { message: string } }): T {
@@ -51,5 +53,6 @@ export function createAiopsMcpFace(ctx: ClientContext): AiopsMcpFace {
     unregisterServer: async (name) => { unwrap(await ctx.remote.aiopsMcp.unregister({ name })) },
     getSettings: async () => unwrap(await ctx.remote.aiopsMcp.getSettings()),
     saveSettings: async input => unwrap(await ctx.remote.aiopsMcp.saveSettings(input)),
+    testSettings: async input => unwrap(await ctx.remote.aiopsMcp.testSettings(input)),
   }
 }

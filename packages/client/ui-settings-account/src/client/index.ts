@@ -316,7 +316,8 @@ export function apply(ctx: Context): void {
     }, AccountPlatformHost))
   }
   ctx.slots.inject('settings.launcher', () => ctx.slots.register({
-    name: 'settings.launcher', locale: 'settings.account', inject: () => operations,
+    name: 'settings.launcher', locale: 'settings.account',
+    children: { 'settings.launcher.action': { kind: 'list', scope: 'root' } }, inject: () => operations,
   }, AccountMenu))
   ctx.slots.inject('settings.section', () => ctx.slots.register({
     name: 'settings.section', id: 'operations-platforms', order: -9,

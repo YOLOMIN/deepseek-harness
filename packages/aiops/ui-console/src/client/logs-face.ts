@@ -7,8 +7,8 @@ import { SessionId } from '@deepseek-ai/dsh-session/types'
 // Type-only: pulls the ctx.remote and uiWorkspace merges into this program.
 import type {} from '@deepseek-ai/dsh-api-remotes/client'
 import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
-import type {} from '@gac2/dsh-aiops-log-controller/remote'
-import type { AiopsLogDetail, AiopsLogPage, AiopsLogQuery } from '@gac2/dsh-aiops-log-controller/types'
+import type {} from '@deepseek-ai/dsh-aiops-log-controller/remote'
+import type { AiopsLogDetail, AiopsLogPage, AiopsLogQuery } from '@deepseek-ai/dsh-aiops-log-controller/types'
 
 /** Logs tab data and action surface injected by the plugin apply closure. */
 export interface AiopsLogsFace {
@@ -18,6 +18,8 @@ export interface AiopsLogsFace {
   logDetail: (sessionId: string, seq: number) => Promise<AiopsLogDetail>
   /** Open the owning session's trace for one log row. */
   openLogSession: (sessionId: string) => void
+  diagnosisOverview: () => Promise<import('@deepseek-ai/dsh-aiops-log-controller/types').AiopsDiagnosisOverview>
+  archiveDiagnosis: (input: import('@deepseek-ai/dsh-aiops-log-controller/types').AiopsDiagnosisArchiveRequest) => Promise<{ archived: true; archivedAt: number }>
 }
 
 function unwrap<T>(result: { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: { message: string } }): T {
@@ -35,5 +37,7 @@ export function createAiopsLogsFace(ctx: ClientContext): AiopsLogsFace {
     queryLogs: async input => unwrap(await ctx.remote.aiopsLogs.query(input)),
     logDetail: async (sessionId, seq) => unwrap(await ctx.remote.aiopsLogs.detail({ sessionId, seq })),
     openLogSession: (sessionId) => { ctx.uiWorkspace.openSession(SessionId(sessionId)) },
+    diagnosisOverview: async () => unwrap(await ctx.remote.aiopsLogs.overview()),
+    archiveDiagnosis: async input => unwrap(await ctx.remote.aiopsLogs.archive(input)),
   }
 }

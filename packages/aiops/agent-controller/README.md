@@ -3,13 +3,13 @@ description: "Persistent console-managed AIOps agent registry: dynamic preset li
 kind: "package-reference"
 ---
 
-# @gac2/dsh-aiops-agent-controller
+# @deepseek-ai/dsh-aiops-agent-controller
 
 English | [中文](README.zh.md)
 
 ## Summary
 
-Mount the console-managed agent registry for the GAC2 operations console. The package persists agent definitions in a JSON registry file and registers each as a dynamic Agent preset cloned from a hidden deployment template. On first boot it seeds the default 运维智能体 (the unified diagnosis entry that coordinates the inner HPC and system agents); afterwards the file is the only source of truth, so console edits and removals survive restarts. The `aiopsAgents` Remote namespace serves the roster with per-preset session statistics plus create, update, and destroy. The template preset itself never appears in the roster.
+Mount the console-managed agent registry for the Platform operations console. The package persists agent definitions in a JSON registry file and registers each as a dynamic Agent preset cloned from a hidden deployment template. On first boot it seeds the default 运维智能体 (the unified diagnosis entry that coordinates the inner HPC and system agents); afterwards the file is the only source of truth, so console edits and removals survive restarts. The `aiopsAgents` Remote namespace serves the roster with per-preset session statistics plus create, update, and destroy. The template preset itself never appears in the roster.
 
 ## Table of Contents
 
@@ -23,7 +23,7 @@ Mount the console-managed agent registry for the GAC2 operations console. The pa
 <a id="use-this-package"></a>
 ## Use this package
 
-Mount `@gac2/dsh-aiops-agent-controller` in the Web composition (see `aiops.patch.yml`) beside the preset registry and session persistence. Configuration fields are `storePath` (registry JSON path, default `~/.dsh/storages/aiops-agents.json`), `templatePresetId` (template cloned for registered agents, default `os-agent`), `modelLabel` (card model caption; per-agent override is not supported), `templateWaitMs` (startup deadline for the template preset), and `seedAgentsJson` (JSON-encoded definitions seeded when the registry file does not exist yet). The browser console reads and mutates the roster through `ctx.remote.aiopsAgents`; `ClientSessions.create({ agentPreset })` binds new sessions to any listed preset.
+Mount `@deepseek-ai/dsh-aiops-agent-controller` in the Web composition (see `aiops.patch.yml`) beside the preset registry and session persistence. Configuration fields are `storePath` (registry JSON path, default `~/.dsh/storages/aiops-agents.json`), `templatePresetId` (template cloned for registered agents, default `os-agent`), `modelLabel` (card model caption; per-agent override is not supported), `templateWaitMs` (startup deadline for the template preset), and `seedAgentsJson` (JSON-encoded definitions seeded when the registry file does not exist yet). The browser console reads and mutates the roster through `ctx.remote.aiopsAgents`; `ClientSessions.create({ agentPreset })` binds new sessions to any listed preset.
 
 ## Model Experience
 
@@ -46,3 +46,7 @@ The package adds no model-visible prefix itself. The composed preset's persona o
 ### Dev Note
 
 The registry file is the single writer-owned source of truth for dynamic agents, written atomically (sibling temporary file, then rename). Preset registration is a Host-side concern: the namespace persists first, then registers or retires the preset against `agentPresets`, so a failed registration never leaves a persisted definition without a visible diagnostic.
+
+## Ownership and setup
+
+The diagnosis entry owns native diagnosis persona, delegated execution lifecycle and durable session ownership. Gateway is a consumer, not the owner of Agent business rules. Existing ownership files and session identifiers remain unchanged.

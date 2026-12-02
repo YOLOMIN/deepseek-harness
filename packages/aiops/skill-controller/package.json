@@ -1,5 +1,5 @@
 {
-  "name": "@gac2/dsh-aiops-skill-controller",
+  "name": "@deepseek-ai/dsh-aiops-skill-controller",
   "description": "AIOps skill management: Nacos skill-registry listing plus local install/uninstall, over the aiopsSkills browser namespace",
   "version": "0.1.0",
   "private": true,

@@ -6,8 +6,8 @@
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 // Type-only: pulls the ctx.remote merge into this program.
 import type {} from '@deepseek-ai/dsh-api-remotes/client'
-import type {} from '@gac2/dsh-aiops-skill-controller/remote'
-import type { AiopsSkillDetail, AiopsSkillPage, AiopsSkillQuery, AiopsSkillSettings } from '@gac2/dsh-aiops-skill-controller/types'
+import type {} from '@deepseek-ai/dsh-aiops-skill-controller/remote'
+import type { AiopsSkillConnectionTest, AiopsSkillDetail, AiopsSkillPage, AiopsSkillQuery, AiopsSkillRegistryConfig, AiopsSkillSettings } from '@deepseek-ai/dsh-aiops-skill-controller/types'
 
 /** Skills tab data and action surface injected by the plugin apply closure. */
 export interface AiopsSkillsFace {
@@ -23,6 +23,8 @@ export interface AiopsSkillsFace {
   getSettings: () => Promise<AiopsSkillSettings>
   /** Persist the settings override; later queries and installs use it immediately. */
   saveSettings: (input: AiopsSkillSettings) => Promise<AiopsSkillSettings>
+  /** Verify the supplied registry connection without persisting it. */
+  testSettings: (input: AiopsSkillRegistryConfig) => Promise<AiopsSkillConnectionTest>
 }
 
 function unwrap<T>(result: { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: { message: string } }): T {
@@ -43,5 +45,6 @@ export function createAiopsSkillsFace(ctx: ClientContext): AiopsSkillsFace {
     uninstallSkill: async (name) => { unwrap(await ctx.remote.aiopsSkills.uninstallSkill({ name })) },
     getSettings: async () => unwrap(await ctx.remote.aiopsSkills.getSettings()),
     saveSettings: async input => unwrap(await ctx.remote.aiopsSkills.saveSettings(input)),
+    testSettings: async input => unwrap(await ctx.remote.aiopsSkills.testSettings(input)),
   }
 }

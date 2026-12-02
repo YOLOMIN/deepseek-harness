@@ -53,6 +53,8 @@ Only API callers use `GET /connect?token=...&interactions=answer|none`: it immed
 Authenticated shared HTTP requests pass through the `connection/request` waterfall before body transfer. A listener may refuse new requests or await `next()` through response completion; removing its owning fiber removes admission behavior. Desktop uses this hook to lock new API work during an approved installation without canceling already-admitted work. Client disconnection aborts the handler signal; the bridge stops socket writes and drains any remaining response chunks. WebSocket stream ownership remains with API Gateway.
 
 <a id="connection-generation"></a>
+`ctx.connection.registerBrowserAdmission(admit)` registers a scope-owned browser identity provider after Host/Origin checks and before owner-cookie authentication. Return `undefined` only for unrelated requests; return a Peer or a rejection for credentials owned by the provider. Rejected, aborted, or failed provider admissions never fall back to the owner. Index rendering uses the same provider. The provider owns credential verification, expiry, and Peer disposal.
+
 ## Connection generation
 
 `installConnection` resolves `interactions` to `answer` for pages and `none` for non-page callers unless explicitly supplied. Only answering Clients register the internal `$events` logical stream as the sole generation source, independently of whether any `$on` listener exists. The Host attaches all incremental listeners in the API Remotes source factory, then sends one `{ type: 'ready', clientId, host: { home } }` item before events. `ConnectionController` publishes that generation and calls `onConnected` only after the ready item arrives, so baseline acquisition cannot race ahead of incremental observation.
@@ -92,3 +94,5 @@ None; this package neither assembles nor sends a provider request.
 None.
 
 </details>
+
+A rejecting browser provider may supply `publicIndex`, an inert public sign-in document rendered only for index requests. API and socket admission remain rejected; no owner credential is minted.

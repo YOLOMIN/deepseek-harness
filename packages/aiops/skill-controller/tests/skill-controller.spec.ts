@@ -129,6 +129,32 @@ describe('AiopsSkillController.installSkill/uninstallSkill', () => {
   })
 })
 
+describe('AiopsSkillController.testSettings', () => {
+  it('reads the draft registry index and distinguishes an empty registry from failure', async () => {
+    const { controller } = fixture()
+    let hit = ''
+    stubFetch((url) => {
+      hit = url
+      return { json: { skills: [] } }
+    })
+    const result = await controller.testSettings({ registryOrigin: 'http://draft.test:9080/', namespaceId: 'draft space' })
+    expect(result.skillCount).toBe(0)
+    expect(result.message).toContain('当前发布 0 个 skill')
+    expect(hit).toBe('http://draft.test:9080/registry/draft%20space/.well-known/agent-skills/index.json')
+    expect((await controller.getSettings()).registryOrigin).toBe('http://registry.test')
+  })
+
+  it('surfaces HTTP and network failures with the tested URL', async () => {
+    const { controller } = fixture()
+    stubFetch(() => ({ status: 404, json: {} }))
+    await expect(controller.testSettings({ registryOrigin: 'http://wrong.test:8080', namespaceId: 'public' }))
+      .rejects.toThrow('http://wrong.test:8080')
+    stubFetch(() => { throw new Error('connection refused') })
+    await expect(controller.testSettings({ registryOrigin: 'http://down.test:9080', namespaceId: 'public' }))
+      .rejects.toThrow('connection refused')
+  })
+})
+
 describe('AiopsSkillController settings', () => {
   const override = { registryOrigin: 'http://override.test:9080', namespaceId: 'ops', autoDiscover: true, autoInvoke: true }
 

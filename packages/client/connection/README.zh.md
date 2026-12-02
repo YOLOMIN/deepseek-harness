@@ -52,6 +52,8 @@ HTTPS cookie 名称与签名 audience 包含 `https:` scheme，因此即使 host
 
 通过认证的共享 HTTP 请求在传输请求体之前经过 `connection/request` waterfall。监听器可以拒绝新请求，或等待 `next()` 直到响应完成；释放所属 fiber 会移除准入行为。Desktop 使用此扩展点，在已批准的安装期间锁住新的 API 工作，而不取消已接纳的工作。客户端断开会中止处理函数的信号；桥接器停止写入 socket，并排空剩余响应块。WebSocket 流仍由 API Gateway 负责。
 
+`ctx.connection.registerBrowserAdmission(admit)` 注册随消费方作用域释放的浏览器身份提供方，在 Host/Origin 校验后、owner Cookie 认证前执行。仅对无关请求返回 `undefined`；属于该提供方的凭证必须返回 Peer 或拒绝结果。拒绝、已终止的 Peer 或提供方异常不会回退为 owner。首页渲染使用相同提供方；凭证校验、过期及 Peer 释放由提供方负责。
+
 <a id="connection-generation"></a>
 ## Connection generation
 
@@ -92,3 +94,5 @@ HTTPS cookie 名称与签名 audience 包含 `https:` scheme，因此即使 host
 无。
 
 </details>
+
+拒绝接入的浏览器身份提供方可返回 `publicIndex`，仅在首页请求中展示不含业务数据的公开登录引导页；API 和套接字仍拒绝访问，不签发 owner 凭据。

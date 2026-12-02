@@ -80,8 +80,23 @@ export function apply(ctx: Context): void {
       })
       return () => { controller.abort() }
     }
-    const source = new EventSource(EVENTS_ROUTE)
-    source.addEventListener('message', (event: MessageEvent<string>) => { receive(event.data) })
-    return () => { source.close() }
+    let source: EventSource | undefined
+    const close = (): void => { source?.close(); source = undefined }
+    const syncVisibility = (): void => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        close()
+      } else if (source === undefined) {
+        source = new EventSource(EVENTS_ROUTE)
+        source.addEventListener('message', (event: MessageEvent<string>) => { receive(event.data) })
+      }
+    }
+    syncVisibility()
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', syncVisibility)
+    if (typeof window !== 'undefined') window.addEventListener('pagehide', close)
+    return () => {
+      close()
+      if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', syncVisibility)
+      if (typeof window !== 'undefined') window.removeEventListener('pagehide', close)
+    }
   }, 'client-hmr: event source')
 }

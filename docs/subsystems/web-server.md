@@ -101,6 +101,13 @@ Host `ctx.connection` members consumed by transport-independent adapters.
 
 ```ts cordis-catalog
 /**
+ * Register a browser identity provider before owner-cookie authentication.
+ * @param admit - undefined for unrelated requests; a Peer or rejection for owned credentials.
+ * @returns disposer removing the provider with its consumer scope.
+ */
+registerBrowserAdmission(admit: (request: ConnectionTrustRequest) => PeerAdmission | undefined): () => Promise<void>
+
+/**
  * Compose exact Fetch routes and the shared-channel RPC interceptor.
  * @param channel - shared channel mounted by Connection.
  * @returns Fetch handler for trusted, authenticated requests.
@@ -246,9 +253,10 @@ collectIndexInjections(): IndexInjection[]
  * Render one index.html body: the structured injection table first, then
  * the raw `tapIndex` transforms over the result.
  * @param html - the raw index.html body.
+ * @param request - optional authenticated HTTP request for caller-specific boot rows.
  * @returns the transformed body.
  */
-renderIndex(html: string): string
+renderIndex(html: string, request?: IncomingMessage): string
 ```
 
 Source: [`packages/host/webserver/src/index.ts`](../../packages/host/webserver/src/index.ts)
@@ -296,6 +304,23 @@ Collect the structured index injection table. Emitted on every index render and 
  * @mode emit
  */
 'webserver/index-inject'(table: IndexInjection[]): void
+```
+
+Source: [`packages/host/webserver/src/index.ts`](../../packages/host/webserver/src/index.ts)
+
+<a id="webserverindex-request-inject--emit"></a>
+
+#### `webserver/index-request-inject` — emit
+
+Add request-specific boot rows after the shared injection table.
+
+```ts cordis-catalog
+/** Add request-specific boot rows after the shared injection table.
+ * @param table - Mutable row table after shared injections.
+ * @param request - Index request whose identity selects the boot rows.
+ * @mode emit
+ */
+'webserver/index-request-inject'(table: IndexInjection[], request: IncomingMessage): void
 ```
 
 Source: [`packages/host/webserver/src/index.ts`](../../packages/host/webserver/src/index.ts)

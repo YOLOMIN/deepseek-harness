@@ -1,15 +1,15 @@
 ---
-description: "Experience memory for the GAC2 operations console: diagnosis-conclusion projection, short/long-term promotion, recall configuration, and pre-step recall injection over the aiopsMemory namespace."
+description: "Experience memory for the Platform operations console: diagnosis-conclusion projection, short/long-term promotion, recall configuration, and pre-step recall injection over the aiopsMemory namespace."
 kind: "package-reference"
 ---
 
-# @gac2/dsh-aiops-memory-controller
+# @deepseek-ai/dsh-aiops-memory-controller
 
 English | [中文](README.zh.md)
 
 ## Summary
 
-Mount the experience-memory capability for the GAC2 operations console. Managed agents record diagnosis conclusions deliberately through the `memory_record` tool (short-term tier); the console promotes them into the durable long-term tier or forgets them. Agents pull long-term memories on demand through the `memory_recall` tool (Top-N, optional keyword) — recall is pull-based, so unrelated turns carry no memory overhead. The console talks to the `aiopsMemory` Remote namespace: `list`, `detail`, `promote`, `forget`, `getRecallConfig`, `saveRecallConfig`.
+Mount the experience-memory capability for the Platform operations console. Managed agents record diagnosis conclusions deliberately through the `memory_record` tool (short-term tier); the console promotes them into the durable long-term tier or forgets them. Agents pull long-term memories on demand through the `memory_recall` tool (Top-N, optional keyword) — recall is pull-based, so unrelated turns carry no memory overhead. The console talks to the `aiopsMemory` Remote namespace: `list`, `detail`, `promote`, `forget`, `getRecallConfig`, `saveRecallConfig`.
 
 ## Table of Contents
 
@@ -23,7 +23,7 @@ Mount the experience-memory capability for the GAC2 operations console. Managed 
 <a id="use-this-package"></a>
 ## Use this package
 
-Mount `@gac2/dsh-aiops-memory-controller` in the Web composition (see `aiops.patch.yml`) beside `@gac2/dsh-aiops-agent-controller`. Configuration fields: `storePath` (durable memory JSON, default `~/.dsh/storages/aiops-memories.json`) and `shortTermTtlMs` (short-term retention window, default 7 days; entries past the window are purged lazily on the next read, long-term entries never expire). Mount the `./tool` subpath export into each managed preset to give agents `memory_record` and `memory_recall`; the patch already declares it for the ops/sys/hpc presets, and console-created agents inherit it from the template preset.
+Mount `@deepseek-ai/dsh-aiops-memory-controller` in the Web composition (see `aiops.patch.yml`) beside `@deepseek-ai/dsh-aiops-agent-controller`. Configuration fields: `storePath` (durable memory JSON, default `~/.dsh/storages/aiops-memories.json`) and `shortTermTtlMs` (short-term retention window, default 7 days; entries past the window are purged lazily on the next read, long-term entries never expire). Mount the `./tool` subpath export into each managed preset to give agents `memory_record` and `memory_recall`; the patch already declares it for the ops/sys/hpc presets, and console-created agents inherit it from the template preset.
 
 ## Model Experience
 

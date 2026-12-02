@@ -31,6 +31,7 @@ tmp/
 mise.toml
 dist-exe/
 /dist/
+/build/
 apps/desktop/.desktop-build/
 python/sdk-runtime/src/deepseek_harness_runtime/runtime/
 python/**/__pycache__/
@@ -47,3 +48,10 @@ worktrees/
 .agents/worktrees/
 .typert-*/
 native/system/test/bin/
+/build
+
+# Compatibility links to external generated outputs.
+**/node_modules
+**/lib
+**/dist
+/.dsh-build

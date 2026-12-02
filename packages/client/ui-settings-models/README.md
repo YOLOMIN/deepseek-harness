@@ -150,3 +150,5 @@ These limits define the editor's field coverage and the page's reach; they are c
 None.
 
 </details>
+
+When global settings access is denied, an authenticated platform account sees its authorized model catalog in read-only mode. Provider settings and credentials remain inaccessible.

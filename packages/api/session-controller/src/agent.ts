@@ -5,7 +5,7 @@ import { mkdir } from 'node:fs/promises'
 import type { Context } from '@deepseek-ai/cordis'
 import { installModelSelection } from '@deepseek-ai/dsh-agent'
 import type {
-  Agent, AgentOptions, AgentSetup, ModelSelection as AgentModelSelection, ModelSelectionRef,
+  Agent, AgentHandle, AgentOptions, AgentSetup, ModelSelection as AgentModelSelection, ModelSelectionRef,
 } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-agent-default-model'
 import type {} from '@deepseek-ai/dsh-agent-preset-registry'
@@ -17,6 +17,29 @@ import { SessionQueryError, type SessionObservation } from '@deepseek-ai/dsh-ses
 import { RemoteError, remoteErrorOf } from '@deepseek-ai/dsh-typert-protocol'
 import type {} from '@deepseek-ai/dsh-typert-registry'
 import type { ModelSelection } from './types.ts'
+
+declare module '@deepseek-ai/cordis' {
+  interface Events {
+    /** Reject API activation of a Session owned by an external executor.
+     * @mode serial
+     * @param sessionId - Session about to be resolved, adopted, or published by the Web API.
+     */
+    'api-session/activating'(sessionId: SessionId): void | Promise<void>
+    /** Install Session-local capabilities after preset mounting and before Agent publication.
+     * A listener failure aborts Agent setup; contributions belong to agentCtx and unwind with it.
+     * @mode serial
+     * @param agentCtx - unpublished Agent scope owning the installed capabilities.
+     * @param agent - Agent being created or restored by the Web API.
+     */
+    'api-session/configuring'(agentCtx: Context, agent: Agent): void | Promise<void>
+    /** Transfer an API-created runtime's exact teardown capability to trusted Host integrations.
+     * Listener failure disposes the runtime before the API returns it.
+     * @mode serial
+     * @param handle - published runtime and its stop-and-drain disposer.
+     */
+    'api-session/activated'(handle: AgentHandle): void | Promise<void>
+  }
+}
 
 /** Cold Session identity absent from persistence. */
 export class ApiSessionNotFound extends Error {}
@@ -214,6 +237,7 @@ export class ApiSessionAgentController {
     sessionId: SessionId,
     observation?: SessionObservation,
   ): Promise<ApiSessionAgentResult> {
+    await this.ctx.serial('api-session/activating', sessionId)
     const live = this.liveAgent(sessionId)
     if (live !== undefined) return live
     const attached = this.ctx.sessions.get(sessionId)
@@ -277,6 +301,7 @@ export class ApiSessionAgentController {
    */
   async createSession(request: ApiSessionCreateRequest): Promise<ApiSessionCreated> {
     const named = request.sessionId
+    if (named !== undefined) await this.ctx.serial('api-session/activating', named)
     if (named === undefined) return this.created(await this.createMinted(request.cwd, await this.composeAgent(request.agentPreset)))
     return this.inOrder(named, async () => this.created(await this.claim(named, request)))
   }
@@ -387,14 +412,20 @@ export class ApiSessionAgentController {
   async composeAgent(presetId: string | undefined): Promise<ApiSessionComposition> {
     const presets = this.ctx.get('agentPresets')
     if (presets === undefined) {
-      return { setup: (_agentCtx, agent) => { this.installSelection(agent) } }
+      return { setup: async (agentCtx, agent) => {
+        await this.ctx.serial('api-session/activating', agent.id)
+        this.installSelection(agent)
+        await this.ctx.serial('api-session/configuring', agentCtx, agent)
+      } }
     }
     const resolvedId = (await presets.resolve(presetId)).id
     return {
       agentPreset: resolvedId,
       setup: async (agentCtx, agent) => {
+        await this.ctx.serial('api-session/activating', agent.id)
         this.installSelection(agent)
         await presets.mount(agentCtx, resolvedId)
+        await this.ctx.serial('api-session/configuring', agentCtx, agent)
       },
     }
   }
@@ -437,11 +468,11 @@ export class ApiSessionAgentController {
     if (published !== undefined && hasApiSessionSubagentOwner(this.ctx, published, live)) {
       throw new ApiSessionSubagentOwnership(sessionId)
     }
-    return (await this.ctx.agents.resume({
+    return this.adopt(await this.ctx.agents.resume({
       resumeSessionId: sessionId,
       agentOptions: this.agentOptions(),
       setup: composition.setup,
-    })).agent
+    }))
   }
 
   private async inOrder<Value>(sessionId: SessionId, operation: () => Promise<Value>): Promise<Value> {
@@ -491,11 +522,11 @@ export class ApiSessionAgentController {
     if (!reusable) return this.createMinted(request.cwd, composition)
     this.assertPresetApplicable(sessionId, request.agentPreset)
     try {
-      return (await this.ctx.agents.resume({
+      return this.adopt(await this.ctx.agents.resume({
         resumeSessionId: sessionId,
         agentOptions: this.agentOptions(),
         setup: this.reuseSetup(composition),
-      })).agent
+      }))
     } catch (error: unknown) {
       if (error instanceof ApiSessionStartedSinceObserved) return this.createMinted(request.cwd, composition)
       if (!(error instanceof Error) || error.name !== 'SessionAlreadyOwnedError') throw error
@@ -566,7 +597,7 @@ export class ApiSessionAgentController {
     } catch (error: unknown) {
       throw new Error(`failed to ensure project directory "${cwd}": ${String(error)}`, { cause: error })
     }
-    return (await this.ctx.agents.create({
+    return this.adopt(await this.ctx.agents.create({
       sessionId,
       agentOptions: this.agentOptions(),
       meta: {
@@ -574,7 +605,17 @@ export class ApiSessionAgentController {
         ...(composition.agentPreset === undefined ? {} : { agentPreset: composition.agentPreset }),
       },
       setup: composition.setup,
-    })).agent
+    }))
+  }
+
+  private async adopt(handle: AgentHandle): Promise<Agent> {
+    try {
+      await this.ctx.serial('api-session/activated', handle)
+      return handle.agent
+    } catch (error: unknown) {
+      await handle.dispose()
+      throw error
+    }
   }
 
   private agentOptions(): AgentOptions {

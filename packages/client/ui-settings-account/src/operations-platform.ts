@@ -31,15 +31,19 @@ export interface OperationsPlatformsFormValue {
   defaultPlatformId: string
 }
 
+const platformOrigin = typeof window === 'undefined'
+  ? 'http://localhost:9091'
+  : `${window.location.protocol}//${window.location.hostname}:9091`
+
 const currentPlatform: OperationsPlatformConfig = {
   id: 'scmms',
   name: '基础运维平台',
-  loginUrl: 'http://192.168.10.95:9091/api/aiops/login',
-  ticketLoginUrl: 'http://192.168.10.95:9091/api/aiops/ticket-login',
-  healthUrl: 'http://192.168.10.95:9091/api/aiops/health',
+  loginUrl: `${platformOrigin}/api/aiops/login`,
+  ticketLoginUrl: `${platformOrigin}/api/aiops/ticket-login`,
+  healthUrl: `${platformOrigin}/api/aiops/health`,
 }
 
-/** Default adapter preserved for existing GAC2 deployments. */
+/** Default adapter preserved for existing Platform deployments. */
 export const DEFAULT_OPERATIONS_PLATFORMS: OperationsPlatformsConfig = {
   operationsPlatforms: [currentPlatform],
   defaultPlatformId: currentPlatform.id,

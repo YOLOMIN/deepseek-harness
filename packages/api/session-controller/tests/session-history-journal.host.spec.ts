@@ -996,3 +996,36 @@ describe('Session history raw journal', () => {
     }
   })
 })
+
+it('never retains or promotes a prepared observation when activation is disabled', async () => {
+  const { ctx } = await harness()
+  const session = ctx.sessions.create(undefined, { meta: { cwd: '/workspace' } })
+  const observe = ctx.sessionQuery.observeSession.bind(ctx.sessionQuery)
+  const retained = vi.fn()
+  const promote = vi.fn()
+  const spy = vi.spyOn(ctx.sessionQuery, 'observeSession').mockImplementation(async (...args) => {
+    const observation = await observe(...args)
+    return new Proxy(observation, {
+      get(target, property, receiver) {
+        if (property === 'source') return 'prepared'
+        if (property === 'retain') return retained
+        return Reflect.get(target, property, receiver)
+      },
+    })
+  })
+  const history = new SessionHistoryController(ctx, promote)
+  const abort = new AbortController()
+  const iterator = history.follow({ address: { kind: 'session', sessionId: session.id } }, abort.signal, false)[Symbol.asyncIterator]()
+  try {
+    await expect(iterator.next()).resolves.toMatchObject({ value: { type: 'snapshot' } })
+    abort.abort()
+    await iterator.next()
+    expect(retained).not.toHaveBeenCalled()
+    expect(promote).not.toHaveBeenCalled()
+  } finally {
+    abort.abort()
+    await iterator.return?.()
+    spy.mockRestore()
+    await ctx.fiber.dispose()
+  }
+})

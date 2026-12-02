@@ -1,5 +1,5 @@
 /**
- * GAC2：平台入口页跳转指定页签的共享状态。
+ * Platform：平台入口页跳转指定页签的共享状态。
  * apply 启动时从 pf_tab Cookie 写入，控制台页面首渲染时一次性消费。
  * 独立成模块以避免 index.ts 与 AiopsConsolePage.tsx 之间的循环依赖。
  */

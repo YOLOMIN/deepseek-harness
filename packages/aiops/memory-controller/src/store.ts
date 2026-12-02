@@ -7,7 +7,7 @@
  * (sibling temporary file, then rename) and every read revalidates the full
  * document at the durable boundary.
  *
- * @module @gac2/dsh-aiops-memory-controller/store
+ * @module @deepseek-ai/dsh-aiops-memory-controller/store
  */
 
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'

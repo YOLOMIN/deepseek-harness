@@ -203,6 +203,8 @@ These pages cover the sidebar host, the hero surface, and the picking backends.
 -----
 
 <a id="model-experience"></a>
+Feature plugins may register `uiWorkspace.registerArchiveHandler` to collect domain-specific input before archiving. Returning undefined delegates to the ordinary archive. A handled request must resolve only after durable completion and reject on cancellation or failure; disposing a registration restores the previous behavior. Archive failures are shown as notices rather than only console warnings.
+
 ## Model Experience
 
 None, as the package is a browser-side UI plugin layer that registers nothing model-facing.

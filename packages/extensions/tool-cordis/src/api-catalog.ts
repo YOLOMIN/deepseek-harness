@@ -148,6 +148,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'detached module references and isolation diagnostics; no match returns an empty list.',
       },
       {
+        signature: 'declaration(id: string): PresetDefinition | undefined',
+        description: 'Read one registered definition as declared, for templating by host integrations.',
+        parameters: [{ name: 'id', description: 'exact preset identity.' }],
+        returns: 'the registered declaration, or undefined when no such preset exists.',
+      },
+      {
         signature: 'async list(): Promise<AgentPreset[]>',
         description: 'Read every declared preset, including activation failures.',
         parameters: [],
@@ -387,6 +393,325 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Resolve a caller without throwing, used by scoped-tool installation and observers.',
         parameters: [{ name: 'agent', description: 'candidate exact live Agent.' }],
         returns: 'Team membership, or undefined for non-Team subagents and stale identities.',
+      },
+    ],
+  },
+  {
+    key: 'aiopsAgentController',
+    summary: 'Host owner of the `aiopsAgents` namespace.',
+    description: 'Host owner of the `aiopsAgents` namespace. Preset registration happens here (not in the browser): create/update/destroy persist the registry file first, then register or retire the preset against `agentPresets`.',
+    methods: [
+      {
+        signature: '@Remote(\'list\') async remoteList(): Promise<{ agents: AiopsAgentRow[] }>',
+        description: 'Registry-driven roster with per-preset session statistics and registration diagnostics.',
+        parameters: [],
+        returns: 'every console-managed agent in registry order.',
+      },
+      {
+        signature: '@Remote(\'create\') async remoteCreate(input: AiopsAgentCreateInput): Promise<{ agent: AiopsAgentRow }>',
+        description: 'Persist and register one console-created agent.',
+        parameters: [{ name: 'input', description: 'create fields; the id is generated.' }],
+        returns: 'the new roster row.',
+      },
+      {
+        signature: '@Remote(\'update\') async remoteUpdate(input: AiopsAgentUpdateInput): Promise<{ agent: AiopsAgentRow }>',
+        description: 'Apply one configuration edit and re-register the agent\'s preset.',
+        parameters: [{ name: 'input', description: 'id plus the fields to change.' }],
+        returns: 'the updated roster row.',
+      },
+      {
+        signature: '@Remote(\'destroy\') async remoteDestroy(input: { readonly id: string }): Promise<{ removed: true }>',
+        description: 'Retire one console-created agent: unregister its preset and drop the definition. The wire name avoids `remove`, which collides with the namespace service prototype.',
+        parameters: [{ name: 'input', description: 'the registry id to remove.' }],
+        returns: 'removal confirmation.',
+      },
+      {
+        signature: 'async managedPresetIds(): Promise<string[]>',
+        description: 'Ids of registry-managed (console) agents, for sibling integrations such as the log projection.',
+        parameters: [],
+        returns: 'every stored agent id in registry order.',
+      },
+    ],
+  },
+  {
+    key: 'aiopsLogController',
+    summary: 'Host owner of the `aiopsLogs` namespace.',
+    description: 'Host owner of the `aiopsLogs` namespace. Reads are computed from the durable session logs on every query — no shadow store to drift; the console\'s "详情" opens the owning session\'s trace rather than a second log copy.',
+    methods: [
+      {
+        signature: '@Remote(\'query\') async query(input: AiopsLogQuery): Promise<AiopsLogPage>',
+        description: 'Query agent activity rows of the console-managed agents and inner delegation targets.',
+        parameters: [{ name: 'input', description: 'keyword/category/time filters plus paging.' }],
+        returns: 'the filtered page with its pre-paging total.',
+      },
+      {
+        signature: '@Remote(\'detail\') async detail(input: { readonly sessionId: string; readonly seq: number }): Promise<AiopsLogDetail>',
+        description: 'Read one row\'s full committed event payload for the in-place detail view and per-row export.',
+        parameters: [{ name: 'input', description: 'owning session id and event seq.' }],
+        returns: 'the projected row beside the raw event data.',
+      },
+    ],
+  },
+  {
+    key: 'aiopsMcpController',
+    summary: 'Host owner of the `aiopsMcp` namespace.',
+    description: 'Host owner of the `aiopsMcp` namespace. Registry reads hit `/v0/servers` on every query and page locally (the surface reports no total); connection state lives in memory and resets to disconnected on restart.',
+    methods: [
+      {
+        signature: '@Remote(\'list\') async list(input: AiopsMcpQuery): Promise<AiopsMcpServerPage>',
+        description: 'Query registry servers merged with live connection state.',
+        parameters: [{ name: 'input', description: 'keyword filter plus paging.' }],
+        returns: 'the filtered page with the connected count.',
+      },
+      {
+        signature: '@Remote(\'detail\') async detail(input: { readonly name: string }): Promise<AiopsMcpServerDetail>',
+        description: 'Read one server\'s detail for the console dialog; the tool list reflects the last live handshake when connected.',
+        parameters: [{ name: 'input', description: 'server name.' }],
+        returns: 'the row beside the known tools.',
+      },
+      {
+        signature: '@Remote(\'connect\') async connect(input: { readonly name: string }): Promise<{ readonly connected: true; readonly toolCount: number }>',
+        description: 'Connect one registry server: handshake the endpoint (initialize + tools/list) with the configured bearer token, then mount an mcp-client plugin so its tools become callable by agents.',
+        parameters: [{ name: 'input', description: 'server name.' }],
+        returns: 'confirmation with the observed tool count.',
+      },
+      {
+        signature: '@Remote(\'disconnect\') async disconnect(input: { readonly name: string }): Promise<{ readonly disconnected: true }>',
+        description: 'Disconnect one server: dispose its mcp-client mount; the registry entry stays.',
+        parameters: [{ name: 'input', description: 'server name.' }],
+        returns: 'confirmation of the disconnect.',
+      },
+      {
+        signature: '@Remote(\'register\') async register(input: AiopsMcpRegisterInput): Promise<{ readonly registered: true; readonly toolCount: number }>',
+        description: 'Register one MCP server into the Nacos registry: handshake the endpoint to discover its tools, then write server/endpoint/tool specifications through the console admin API.',
+        parameters: [{ name: 'input', description: 'name, description, endpoint URL, optional version.' }],
+        returns: 'confirmation with the discovered tool count.',
+      },
+      {
+        signature: '@Remote(\'unregister\') async unregister(input: { readonly name: string }): Promise<{ readonly unregistered: true }>',
+        description: 'Unregister one MCP server from the Nacos registry; a live connection here is disposed first. The local tools disappear with the registry entry.',
+        parameters: [{ name: 'input', description: 'server name.' }],
+        returns: 'confirmation of the removal.',
+      },
+      {
+        signature: '@Remote(\'getSettings\') async getSettings(): Promise<AiopsMcpSettings>',
+        description: 'Read the settings the console shows and the operations use.',
+        parameters: [],
+        returns: 'the effective registry connection, token presence, and the switch.',
+      },
+      {
+        signature: '@Remote(\'testSettings\') async testSettings(input: AiopsMcpSettings): Promise<AiopsMcpConnectionTest>',
+        description: 'Verify unsaved settings through the registry, a fresh console login, and initialize/tools-list handshakes of every registered endpoint. No client is mounted or disconnected, no token cache is changed, and nothing is persisted.',
+        parameters: [{ name: 'input', description: 'complete registry, endpoint-token, and console settings to test.' }],
+        returns: 'the server count, total observed tool count, and a credential-free summary.',
+      },
+      {
+        signature: '@Remote(\'saveSettings\') async saveSettings(input: AiopsMcpSettings): Promise<AiopsMcpSettings>',
+        description: 'Persist the settings override; later operations read it. Switching invocation off disconnects every live server immediately.',
+        parameters: [{ name: 'input', description: 'full settings (every field required).' }],
+        returns: 'the persisted settings.',
+      },
+    ],
+  },
+  {
+    key: 'aiopsMemoryController',
+    summary: 'Host owner of the `aiopsMemory` namespace and the on-demand recall used by the `memory_recall` tool.',
+    description: 'Host owner of the `aiopsMemory` namespace and the on-demand recall used by the `memory_recall` tool. The store owns every memory row (short = agent-recorded, long = promoted) plus the recall configuration.',
+    methods: [
+      {
+        signature: 'async recall(query?: string): Promise<{ readonly enabled: boolean; readonly memories: readonly StoredMemory[] }>',
+        description: 'Recall long-term memories for the `memory_recall` tool: latest promoted first, optionally keyword-filtered, capped by the persisted Top-N.',
+        parameters: [{ name: 'query', description: 'optional case-insensitive keyword matched against summary and text.' }],
+        returns: 'whether recall is enabled, and the matched memories.',
+      },
+      {
+        signature: 'async record(input: MemoryRecordInput): Promise<{ readonly id: string }>',
+        description: 'Record one short-term memory from the `memory_record` tool. The display name is resolved at record time so rows survive later preset renames.',
+        parameters: [{ name: 'input', description: 'conclusion text and its recording context.' }],
+        returns: 'the minted memory identity.',
+      },
+      {
+        signature: '@Remote(\'list\') async list(input: AiopsMemoryQuery): Promise<AiopsMemoryPage>',
+        description: 'Query memory rows of the console-managed agents and inner delegation targets.',
+        parameters: [{ name: 'input', description: 'keyword/tier/time filters plus paging.' }],
+        returns: 'the filtered page with tier counts before filtering.',
+      },
+      {
+        signature: '@Remote(\'detail\') async detail(input: { readonly id: string }): Promise<AiopsMemoryDetail>',
+        description: 'Read one memory\'s full conclusion text for the in-place detail view.',
+        parameters: [{ name: 'input', description: 'memory identity.' }],
+        returns: 'the row beside its full conclusion text.',
+      },
+      {
+        signature: '@Remote(\'promote\') async promote(input: { readonly id: string }): Promise<{ readonly promoted: true }>',
+        description: 'Promote one short-term memory into the durable long-term tier.',
+        parameters: [{ name: 'input', description: 'memory identity.' }],
+        returns: 'confirmation of the promotion.',
+      },
+      {
+        signature: '@Remote(\'forget\') async forget(input: { readonly id: string }): Promise<{ readonly forgotten: true }>',
+        description: 'Forget one memory from whichever tier holds it.',
+        parameters: [{ name: 'input', description: 'memory identity.' }],
+        returns: 'confirmation of the removal.',
+      },
+      {
+        signature: '@Remote(\'getRecallConfig\') async getRecallConfig(): Promise<AiopsRecallConfig>',
+        description: 'Read the recall configuration consumed by the `memory_recall` tool.',
+        parameters: [],
+        returns: 'the persisted recall configuration.',
+      },
+      {
+        signature: '@Remote(\'saveRecallConfig\') async saveRecallConfig(input: AiopsRecallConfigInput): Promise<AiopsRecallConfig>',
+        description: 'Update the recall configuration; the `memory_recall` tool reads it live on the next call.',
+        parameters: [{ name: 'input', description: 'partial update; absent members keep their values.' }],
+        returns: 'the persisted configuration.',
+      },
+    ],
+  },
+  {
+    key: 'aiopsRagController',
+    summary: 'Host owner of the `aiopsRag` namespace.',
+    description: 'Host owner of the `aiopsRag` namespace. Every method resolves the platform token (logging in on demand, once retried after an authentication failure) and maps platform envelopes into wire rows.',
+    methods: [
+      {
+        signature: '@Remote(\'listBases\') async listBases(input: AiopsRagBaseQuery): Promise<AiopsRagBasePage>',
+        description: 'List knowledge bases with a local keyword filter and paging; the platform\'s list-all endpoint is unpaged, so the full list is fetched and sliced locally (the same shape as the memory controller).',
+        parameters: [{ name: 'input', description: 'keyword filter plus paging.' }],
+        returns: 'the filtered page of knowledge-base rows.',
+      },
+      {
+        signature: '@Remote(\'createBase\') async createBase(input: AiopsRagBaseCreateInput): Promise<{ readonly id: string }>',
+        description: 'Create one knowledge base in the platform\'s `general` category.',
+        parameters: [{ name: 'input', description: 'name, optional description, and the embedding-model identity pair.' }],
+        returns: 'the newly created knowledge-base identifier.',
+      },
+      {
+        signature: '@Remote(\'deleteBase\') async deleteBase(input: { readonly ids: readonly string[] }): Promise<void>',
+        description: 'Delete knowledge bases by id batch.',
+        parameters: [{ name: 'input', description: 'the id list (1-200 entries).' }],
+      },
+      {
+        signature: '@Remote(\'pageDocuments\') async pageDocuments(input: AiopsRagDocumentQuery): Promise<AiopsRagDocumentPage>',
+        description: 'Page documents of one knowledge base.',
+        parameters: [{ name: 'input', description: 'knowledge-base id, optional name filter, plus paging.' }],
+        returns: 'the platform page mapped to document rows.',
+      },
+      {
+        signature: '@Remote(\'uploadDocument\') async uploadDocument(input: AiopsRagUploadInput): Promise<void>',
+        description: 'Upload one document into a knowledge base (multipart form; content arrives base64 over the wire and is rehydrated into a Blob here).',
+        parameters: [{ name: 'input', description: 'knowledge-base id, file name, and base64 content.' }],
+      },
+      {
+        signature: '@Remote(\'deleteDocuments\') async deleteDocuments(input: { readonly ids: readonly string[] }): Promise<void>',
+        description: 'Delete documents by id batch.',
+        parameters: [{ name: 'input', description: 'the document id list (1-200 entries).' }],
+      },
+      {
+        signature: '@Remote(\'pageChunks\') async pageChunks(input: AiopsRagChunkQuery): Promise<AiopsRagChunkPage>',
+        description: 'Page chunks of one document, optionally content-filtered by the platform.',
+        parameters: [{ name: 'input', description: 'knowledge-base and document id, optional content filter, plus paging.' }],
+        returns: 'the platform page mapped to chunk rows.',
+      },
+      {
+        signature: '@Remote(\'searchKb\') async searchKb(input: AiopsRagSearchInput): Promise<readonly AiopsRagSearchHit[]>',
+        description: 'Run one retrieval test over the selected knowledge bases. Hybrid mode is tried first; when the platform\'s vector side yields nothing (embedding collection not warmed), the test retries once in keyword mode so the console still demonstrates recall against the same corpus.',
+        parameters: [{ name: 'input', description: 'knowledge-base ids, query text, and an optional hit cap.' }],
+        returns: 'the hit list with tolerant field mapping.',
+      },
+      {
+        signature: '@Remote(\'getPlatformInfo\') async getPlatformInfo(): Promise<{ readonly label: string; readonly apiOrigin: string }>',
+        description: 'Report the connected platform\'s display label and API origin for the console header.',
+        parameters: [],
+        returns: 'the configured label and origin.',
+      },
+      {
+        signature: '@Remote(\'updateBase\') async updateBase(input: AiopsRagBaseUpdateInput): Promise<void>',
+        description: 'Update a knowledge base\'s name/description.',
+        parameters: [{ name: 'input', description: 'base id plus the new name and optional description.' }],
+      },
+      {
+        signature: '@Remote(\'updateChunk\') async updateChunk(input: AiopsRagChunkUpdateInput): Promise<void>',
+        description: 'Update one chunk\'s content (and optionally title).',
+        parameters: [{ name: 'input', description: 'chunk id, new content, optional new title.' }],
+      },
+      {
+        signature: '@Remote(\'getSettings\') async getSettings(): Promise<AiopsRagSettings>',
+        description: 'Read the effective settings: console-saved override file wins over the plugin Config.',
+        parameters: [],
+        returns: 'the merged recall + platform-connection settings.',
+      },
+      {
+        signature: '@Remote(\'saveSettings\') async saveSettings(input: Partial<AiopsRagSettings>): Promise<AiopsRagSettings>',
+        description: 'Persist one settings patch; connection-field changes drop the cached platform token so the next call re-logs in against the new endpoint.',
+        parameters: [{ name: 'input', description: 'the fields to change.' }],
+        returns: 'the saved effective settings.',
+      },
+      {
+        signature: '@Remote(\'testSettings\') async testSettings(input: Partial<AiopsRagSettings>): Promise<AiopsRagConnectionTest>',
+        description: 'Verify unsaved platform settings with a fresh login and knowledge-base list. The isolated token never replaces the cached session and no settings are persisted.',
+        parameters: [{ name: 'input', description: 'connection fields to override; omitted fields use the effective settings.' }],
+        returns: 'the platform label, accessible base count, and a credential-free summary.',
+      },
+      {
+        signature: 'async recallKnowledge(query: string, topK: number): Promise<{ readonly enabled: boolean; readonly hits: readonly AiopsRagSearchHit[] }>',
+        description: 'Host-side recall for the knowledge_search tool: search every knowledge base with the recall switch honored. Not a wire method.',
+        parameters: [{ name: 'query', description: 'the search text.' }, { name: 'topK', description: 'hit cap.' }],
+        returns: 'hits with the switch state; disabled yields an empty list.',
+      },
+      {
+        signature: '@Remote(\'listEmbeddingModels\') async listEmbeddingModels(): Promise<readonly AiopsRagModelOption[]>',
+        description: 'List embedding models selectable at knowledge-base creation.',
+        parameters: [],
+        returns: 'the platform\'s Embedding-typed models as id/name options.',
+      },
+    ],
+  },
+  {
+    key: 'aiopsSkillController',
+    summary: 'Host owner of the `aiopsSkills` namespace.',
+    description: 'Host owner of the `aiopsSkills` namespace. Registry reads hit the well-known index on every query unless discovery is switched off; install state is the union of the live skills root and the quarantine directory.',
+    methods: [
+      {
+        signature: '@Remote(\'list\') async list(input: AiopsSkillQuery): Promise<AiopsSkillPage>',
+        description: 'Query registry skills merged with local install state. With discovery switched off the registry is never contacted and only local skills list.',
+        parameters: [{ name: 'input', description: 'keyword filter plus paging.' }],
+        returns: 'the filtered page with the installed count.',
+      },
+      {
+        signature: '@Remote(\'detail\') async detail(input: { readonly name: string }): Promise<AiopsSkillDetail>',
+        description: 'Read one skill\'s detail for the console dialog: registry metadata merged with local placement, falling back to local-only data when the registry does not know the skill.',
+        parameters: [{ name: 'input', description: 'skill name.' }],
+        returns: 'the row beside the declared file list and local directory.',
+      },
+      {
+        signature: '@Remote(\'installSkill\') async installSkill(input: { readonly name: string }): Promise<{ readonly installed: true; readonly path: string }>',
+        description: 'Install one registry skill: fetch its declared files from the well-known surface (`{name}/{filePath}`) and write them into the live skills root — or into quarantine while automatic invocation is switched off. The wire name cannot be `install`/`remove`: RemoteNamespaceService owns those prototype members and rejects conflicting method names at mount.',
+        parameters: [{ name: 'input', description: 'skill name.' }],
+        returns: 'confirmation with the installed directory.',
+      },
+      {
+        signature: '@Remote(\'uninstallSkill\') async uninstallSkill(input: { readonly name: string }): Promise<{ readonly removed: true }>',
+        description: 'Uninstall one skill from the live root and quarantine; the registry entry stays.',
+        parameters: [{ name: 'input', description: 'skill name.' }],
+        returns: 'confirmation of the removal.',
+      },
+      {
+        signature: '@Remote(\'getSettings\') async getSettings(): Promise<AiopsSkillSettings>',
+        description: 'Read the settings the console shows and the queries use.',
+        parameters: [],
+        returns: 'the effective registry connection plus discovery/invocation switches.',
+      },
+      {
+        signature: '@Remote(\'testSettings\') async testSettings(input: AiopsSkillRegistryConfig): Promise<AiopsSkillConnectionTest>',
+        description: 'Verify an unsaved registry origin and namespace through the well-known index. An empty index is a successful connection with no published skills.',
+        parameters: [{ name: 'input', description: 'registry origin and namespace to test without persisting them.' }],
+        returns: 'the namespace, published skill count, tested index URL, and summary.',
+      },
+      {
+        signature: '@Remote(\'saveSettings\') async saveSettings(input: AiopsSkillSettings): Promise<AiopsSkillSettings>',
+        description: 'Persist the settings override beside the skills root; the next query reads it. Flipping the invocation switch migrates every installed skill between the live root and quarantine, so agents gain or lose them without a restart.',
+        parameters: [{ name: 'input', description: 'full settings (every field required).' }],
+        returns: 'the persisted settings.',
       },
     ],
   },
@@ -743,6 +1068,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     summary: 'Host `ctx.connection` members consumed by transport-independent adapters.',
     description: 'Host `ctx.connection` members consumed by transport-independent adapters.',
     methods: [
+      {
+        signature: 'registerBrowserAdmission(admit: (request: ConnectionTrustRequest) => PeerAdmission | undefined): () => Promise<void>',
+        description: 'Register a browser identity provider before owner-cookie authentication.',
+        parameters: [{ name: 'admit', description: 'undefined for unrelated requests; a Peer or rejection for owned credentials.' }],
+        returns: 'disposer removing the provider with its consumer scope.',
+      },
       {
         signature: 'readonly rpc: HostConnectionRpc',
         description: 'Generic RPC channel registry.',
@@ -3724,9 +4055,9 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'rows in subscriber activation order.',
       },
       {
-        signature: 'renderIndex(html: string): string',
+        signature: 'renderIndex(html: string, request?: IncomingMessage): string',
         description: 'Render one index.html body: the structured injection table first, then the raw `tapIndex` transforms over the result.',
-        parameters: [{ name: 'html', description: 'the raw index.html body.' }],
+        parameters: [{ name: 'html', description: 'the raw index.html body.' }, { name: 'request', description: 'optional authenticated HTTP request for caller-specific boot rows.' }],
         returns: 'the transformed body.',
       },
     ],
@@ -4110,6 +4441,22 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [{ name: 'payload', description: '.signal - the current turn\'s explicit abort signal. Scope-filtered dispatch (`@deepseek-ai/dsh-scope`): agent-scoped listeners receive only that agent.' }],
   },
   {
+    name: 'api-session/activated',
+    mode: 'serial',
+    signature: '\'api-session/activated\'(handle: AgentHandle): void | Promise<void>',
+    summary: 'Transfer an API-created runtime\'s exact teardown capability to trusted Host integrations.',
+    description: 'Transfer an API-created runtime\'s exact teardown capability to trusted Host integrations. Listener failure disposes the runtime before the API returns it.',
+    parameters: [{ name: 'handle', description: 'published runtime and its stop-and-drain disposer.' }],
+  },
+  {
+    name: 'api-session/activating',
+    mode: 'serial',
+    signature: '\'api-session/activating\'(sessionId: SessionId): void | Promise<void>',
+    summary: 'Reject API activation of a Session owned by an external executor.',
+    description: 'Reject API activation of a Session owned by an external executor.',
+    parameters: [{ name: 'sessionId', description: 'Session about to be resolved, adopted, or published by the Web API.' }],
+  },
+  {
     name: 'api-session/activity',
     mode: 'emit',
     signature: '\'api-session/activity\'(sessionId: SessionId, updatedAt: number): void',
@@ -4126,12 +4473,44 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [{ name: 'summary', description: 'current list row for the Session.' }],
   },
   {
+    name: 'api-session/configuring',
+    mode: 'serial',
+    signature: '\'api-session/configuring\'(agentCtx: Context, agent: Agent): void | Promise<void>',
+    summary: 'Install Session-local capabilities after preset mounting and before Agent publication.',
+    description: 'Install Session-local capabilities after preset mounting and before Agent publication. A listener failure aborts Agent setup; contributions belong to agentCtx and unwind with it.',
+    parameters: [{ name: 'agentCtx', description: 'unpublished Agent scope owning the installed capabilities.' }, { name: 'agent', description: 'Agent being created or restored by the Web API.' }],
+  },
+  {
+    name: 'api-session/creating',
+    mode: 'waterfall',
+    signature: '\'api-session/creating\'(payload: { readonly invocation: RemoteInvocation; readonly request: SessionCreateRequest }, next: () => Promise<SessionCreateValue>): Promise<SessionCreateValue>',
+    summary: 'Wrap authenticated Remote creation before resolving placement or publishing an Agent.',
+    description: 'Wrap authenticated Remote creation before resolving placement or publishing an Agent.',
+    parameters: [{ name: 'payload', description: 'current invocation and requested Session placement.' }, { name: 'next', description: 'continue creation inside the caller\'s execution scope.' }],
+  },
+  {
     name: 'api-session/error',
     mode: 'emit',
     signature: '\'api-session/error\'(sessionId: SessionId, message: string): void',
     summary: 'One Agent failed outside a durable turn position.',
     description: 'One Agent failed outside a durable turn position.',
     parameters: [{ name: 'sessionId', description: 'Agent and Session identity.' }, { name: 'message', description: 'user-safe failure chain.' }],
+  },
+  {
+    name: 'api-session/follow-activation',
+    mode: 'bail',
+    signature: '\'api-session/follow-activation\'(payload: { readonly invocation: RemoteInvocation; readonly request: SessionFollowRequest }): true | void',
+    summary: 'Veto implicit Agent activation while retaining authorized history streaming.',
+    description: 'Veto implicit Agent activation while retaining authorized history streaming. This synchronous hook can only reduce the caller\'s existing activation policy.',
+    parameters: [{ name: 'payload', description: 'exact Remote invocation and followed history address.' }],
+  },
+  {
+    name: 'api-session/prompting',
+    mode: 'waterfall',
+    signature: '\'api-session/prompting\'(payload: { readonly invocation: RemoteInvocation; readonly request: SessionPromptRequest }, next: () => Promise<SessionPromptValue>): Promise<SessionPromptValue>',
+    summary: 'Wrap validated Remote prompt admission before resolving an Agent or recording content.',
+    description: 'Wrap validated Remote prompt admission before resolving an Agent or recording content.',
+    parameters: [{ name: 'payload', description: 'current invocation and validated prompt request.' }, { name: 'next', description: 'continue admission inside the caller\'s execution scope.' }],
   },
   {
     name: 'api-session/removed',
@@ -4590,6 +4969,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [{ name: 'table', description: 'Mutable row table; listeners append in activation order.' }],
   },
   {
+    name: 'webserver/index-request-inject',
+    mode: 'emit',
+    signature: '\'webserver/index-request-inject\'(table: IndexInjection[], request: IncomingMessage): void',
+    summary: 'Add request-specific boot rows after the shared injection table.',
+    description: 'Add request-specific boot rows after the shared injection table.',
+    parameters: [{ name: 'table', description: 'Mutable row table after shared injections.' }, { name: 'request', description: 'Index request whose identity selects the boot rows.' }],
+  },
+  {
     name: 'workflow/agent-end',
     mode: 'emit',
     signature: '\'workflow/agent-end\'(info: WorkflowRunInfo, agent: WorkflowAgentEndInfo): void',
@@ -4751,7 +5138,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'AgentPresetRow',
-    declaration: 'export interface AgentPresetRow {\n    readonly id: string;\n    readonly isDefault: boolean;\n    readonly name?: string;\n    readonly description?: string;\n    readonly broken?: string;\n}',
+    declaration: 'export interface AgentPresetRow {\n    readonly id: string;\n    readonly isDefault: boolean;\n    readonly name?: string;\n    readonly description?: string;\n    readonly unlisted?: boolean;\n    readonly broken?: string;\n}',
   },
   {
     name: 'AgentResolver',
@@ -4768,6 +5155,202 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'AgentStatus',
     declaration: 'export type AgentStatus = \'idle\' | \'running\';',
+  },
+  {
+    name: 'AiopsAgentCreateInput',
+    declaration: 'export interface AiopsAgentCreateInput {\n    readonly name: string;\n    readonly role?: string;\n    readonly personaPrefix: string;\n}',
+  },
+  {
+    name: 'AiopsAgentRow',
+    declaration: 'export interface AiopsAgentRow {\n    readonly id: string;\n    readonly name: string;\n    readonly role: string;\n    readonly personaPrefix?: string;\n    readonly builtin?: boolean | undefined;\n    readonly broken?: string;\n    readonly sessions: number;\n    readonly lastActiveAt?: number;\n}',
+  },
+  {
+    name: 'AiopsAgentUpdateInput',
+    declaration: 'export interface AiopsAgentUpdateInput {\n    readonly id: string;\n    readonly name?: string | undefined;\n    readonly role?: string | undefined;\n    readonly personaPrefix?: string | undefined;\n}',
+  },
+  {
+    name: 'AiopsLogDetail',
+    declaration: 'export interface AiopsLogDetail {\n    readonly row: AiopsLogRow;\n    readonly data: JsonValue;\n    readonly eventType: string;\n}',
+  },
+  {
+    name: 'AiopsLogKind',
+    declaration: 'export type AiopsLogKind = \'run\' | \'model\' | \'tool\' | \'decision\';',
+  },
+  {
+    name: 'AiopsLogLevel',
+    declaration: 'export type AiopsLogLevel = \'info\' | \'warn\' | \'error\';',
+  },
+  {
+    name: 'AiopsLogPage',
+    declaration: 'export interface AiopsLogPage {\n    readonly total: number;\n    readonly page: number;\n    readonly pageSize: number;\n    readonly rows: readonly AiopsLogRow[];\n}',
+  },
+  {
+    name: 'AiopsLogQuery',
+    declaration: 'export interface AiopsLogQuery {\n    readonly keyword?: string | undefined;\n    readonly kind?: AiopsLogKind | undefined;\n    readonly fromMs?: number | undefined;\n    readonly toMs?: number | undefined;\n    readonly page: number;\n    readonly pageSize: number;\n}',
+  },
+  {
+    name: 'AiopsLogRow',
+    declaration: 'export interface AiopsLogRow {\n    readonly id: string;\n    readonly time: number;\n    readonly level: AiopsLogLevel;\n    readonly kind: AiopsLogKind;\n    readonly agent: string;\n    readonly summary: string;\n    readonly sessionId: string;\n}',
+  },
+  {
+    name: 'AiopsMcpConnectionTest',
+    declaration: 'export interface AiopsMcpConnectionTest {\n    readonly serverCount: number;\n    readonly toolCount: number;\n    readonly message: string;\n}',
+  },
+  {
+    name: 'AiopsMcpQuery',
+    declaration: 'export interface AiopsMcpQuery {\n    readonly keyword?: string | undefined;\n    readonly page: number;\n    readonly pageSize: number;\n}',
+  },
+  {
+    name: 'AiopsMcpRegisterInput',
+    declaration: 'export interface AiopsMcpRegisterInput {\n    readonly name: string;\n    readonly description: string;\n    readonly url: string;\n    readonly version?: string | undefined;\n}',
+  },
+  {
+    name: 'AiopsMcpServerDetail',
+    declaration: 'export interface AiopsMcpServerDetail {\n    readonly row: AiopsMcpServerRow;\n    readonly tools: ReadonlyArray<{\n        readonly name: string;\n        readonly description: string;\n    }>;\n}',
+  },
+  {
+    name: 'AiopsMcpServerPage',
+    declaration: 'export interface AiopsMcpServerPage {\n    readonly total: number;\n    readonly page: number;\n    readonly pageSize: number;\n    readonly rows: readonly AiopsMcpServerRow[];\n    readonly connectedCount: number;\n}',
+  },
+  {
+    name: 'AiopsMcpServerRow',
+    declaration: 'export interface AiopsMcpServerRow {\n    readonly name: string;\n    readonly description: string;\n    readonly version: string;\n    readonly transport: string;\n    readonly url: string;\n    readonly toolCount?: number | undefined;\n    readonly connected: boolean;\n    readonly time?: number | undefined;\n}',
+  },
+  {
+    name: 'AiopsMcpSettings',
+    declaration: 'export interface AiopsMcpSettings {\n    readonly registryOrigin: string;\n    readonly namespaceId: string;\n    readonly authToken: string;\n    readonly consoleOrigin: string;\n    readonly consoleUsername: string;\n    readonly consolePassword: string;\n    readonly autoInvoke: boolean;\n}',
+  },
+  {
+    name: 'AiopsMemoryDetail',
+    declaration: 'export interface AiopsMemoryDetail {\n    readonly row: AiopsMemoryRow;\n    readonly text: string;\n}',
+  },
+  {
+    name: 'AiopsMemoryKind',
+    declaration: 'export type AiopsMemoryKind = \'short\' | \'long\';',
+  },
+  {
+    name: 'AiopsMemoryPage',
+    declaration: 'export interface AiopsMemoryPage {\n    readonly total: number;\n    readonly page: number;\n    readonly pageSize: number;\n    readonly rows: readonly AiopsMemoryRow[];\n    readonly shortCount: number;\n    readonly longCount: number;\n}',
+  },
+  {
+    name: 'AiopsMemoryQuery',
+    declaration: 'export interface AiopsMemoryQuery {\n    readonly keyword?: string | undefined;\n    readonly kind?: AiopsMemoryKind | undefined;\n    readonly fromMs?: number | undefined;\n    readonly toMs?: number | undefined;\n    readonly page: number;\n    readonly pageSize: number;\n}',
+  },
+  {
+    name: 'AiopsMemoryRow',
+    declaration: 'export interface AiopsMemoryRow {\n    readonly id: string;\n    readonly summary: string;\n    readonly kind: AiopsMemoryKind;\n    readonly agent: string;\n    readonly sessionId: string;\n    readonly time: number;\n}',
+  },
+  {
+    name: 'AiopsRagBase',
+    declaration: 'export interface AiopsRagBase {\n    readonly id: string;\n    readonly name: string;\n    readonly category: string;\n    readonly description: string;\n    readonly documentCount: number;\n    readonly appCount: number;\n    readonly storageSize: number;\n    readonly embeddingModelName: string;\n    readonly lifecycleStep: string;\n    readonly lifecycleStatus: string;\n    readonly updatedAt?: number | undefined;\n}',
+  },
+  {
+    name: 'AiopsRagBaseCreateInput',
+    declaration: 'export interface AiopsRagBaseCreateInput {\n    readonly name: string;\n    readonly description?: string | undefined;\n    readonly embeddingModelId: string;\n    readonly embeddingModelName: string;\n}',
+  },
+  {
+    name: 'AiopsRagBasePage',
+    declaration: 'export interface AiopsRagBasePage {\n    readonly total: number;\n    readonly page: number;\n    readonly pageSize: number;\n    readonly rows: readonly AiopsRagBase[];\n}',
+  },
+  {
+    name: 'AiopsRagBaseQuery',
+    declaration: 'export interface AiopsRagBaseQuery {\n    readonly keyword?: string | undefined;\n    readonly page: number;\n    readonly pageSize: number;\n}',
+  },
+  {
+    name: 'AiopsRagBaseUpdateInput',
+    declaration: 'export interface AiopsRagBaseUpdateInput {\n    readonly id: string;\n    readonly name: string;\n    readonly description?: string | undefined;\n}',
+  },
+  {
+    name: 'AiopsRagChunkPage',
+    declaration: 'export interface AiopsRagChunkPage {\n    readonly total: number;\n    readonly page: number;\n    readonly pageSize: number;\n    readonly rows: readonly AiopsRagChunkRow[];\n}',
+  },
+  {
+    name: 'AiopsRagChunkQuery',
+    declaration: 'export interface AiopsRagChunkQuery {\n    readonly kbId: string;\n    readonly documentId: string;\n    readonly content?: string | undefined;\n    readonly page: number;\n    readonly pageSize: number;\n}',
+  },
+  {
+    name: 'AiopsRagChunkRow',
+    declaration: 'export interface AiopsRagChunkRow {\n    readonly id: string;\n    readonly title: string;\n    readonly content: string;\n    readonly active?: boolean | undefined;\n}',
+  },
+  {
+    name: 'AiopsRagChunkUpdateInput',
+    declaration: 'export interface AiopsRagChunkUpdateInput {\n    readonly id: string;\n    readonly title?: string | undefined;\n    readonly content: string;\n}',
+  },
+  {
+    name: 'AiopsRagConnectionTest',
+    declaration: 'export interface AiopsRagConnectionTest {\n    readonly platformLabel: string;\n    readonly baseCount: number;\n    readonly message: string;\n}',
+  },
+  {
+    name: 'AiopsRagDocumentPage',
+    declaration: 'export interface AiopsRagDocumentPage {\n    readonly total: number;\n    readonly page: number;\n    readonly pageSize: number;\n    readonly rows: readonly AiopsRagDocumentRow[];\n}',
+  },
+  {
+    name: 'AiopsRagDocumentQuery',
+    declaration: 'export interface AiopsRagDocumentQuery {\n    readonly kbId: string;\n    readonly name?: string | undefined;\n    readonly page: number;\n    readonly pageSize: number;\n}',
+  },
+  {
+    name: 'AiopsRagDocumentRow',
+    declaration: 'export interface AiopsRagDocumentRow {\n    readonly id: string;\n    readonly kbId: string;\n    readonly name: string;\n    readonly fileType: string;\n    readonly fileSize: number;\n    readonly chunkCount: number;\n    readonly statusName: string;\n    readonly createdAt?: number | undefined;\n    readonly createdBy: string;\n}',
+  },
+  {
+    name: 'AiopsRagModelOption',
+    declaration: 'export interface AiopsRagModelOption {\n    readonly id: string;\n    readonly name: string;\n}',
+  },
+  {
+    name: 'AiopsRagSearchHit',
+    declaration: 'export interface AiopsRagSearchHit {\n    readonly content: string;\n    readonly score?: number | undefined;\n    readonly documentName?: string | undefined;\n    readonly chunkId?: string | undefined;\n}',
+  },
+  {
+    name: 'AiopsRagSearchInput',
+    declaration: 'export interface AiopsRagSearchInput {\n    readonly kbIds: readonly string[];\n    readonly text: string;\n    readonly topK?: number | undefined;\n}',
+  },
+  {
+    name: 'AiopsRagSettings',
+    declaration: 'export interface AiopsRagSettings {\n    readonly recallEnabled: boolean;\n    readonly platformLabel: string;\n    readonly apiOrigin: string;\n    readonly authOrigin: string;\n    readonly username: string;\n    readonly password: string;\n    readonly similarityThreshold: number;\n}',
+  },
+  {
+    name: 'AiopsRagUploadInput',
+    declaration: 'export interface AiopsRagUploadInput {\n    readonly kbId: string;\n    readonly fileName: string;\n    readonly contentBase64: string;\n}',
+  },
+  {
+    name: 'AiopsRecallConfig',
+    declaration: 'export interface AiopsRecallConfig {\n    readonly enabled: boolean;\n    readonly topK: number;\n    readonly shortTermTtlDays: number;\n}',
+  },
+  {
+    name: 'AiopsRecallConfigInput',
+    declaration: 'export interface AiopsRecallConfigInput {\n    readonly enabled?: boolean | undefined;\n    readonly topK?: number | undefined;\n    readonly shortTermTtlDays?: number | undefined;\n}',
+  },
+  {
+    name: 'AiopsSkillConnectionTest',
+    declaration: 'export interface AiopsSkillConnectionTest {\n    readonly namespaceId: string;\n    readonly skillCount: number;\n    readonly indexUrl: string;\n    readonly message: string;\n}',
+  },
+  {
+    name: 'AiopsSkillDetail',
+    declaration: 'export interface AiopsSkillDetail {\n    readonly row: AiopsSkillRow;\n    readonly files: readonly string[];\n    readonly localPath?: string | undefined;\n}',
+  },
+  {
+    name: 'AiopsSkillPage',
+    declaration: 'export interface AiopsSkillPage {\n    readonly total: number;\n    readonly page: number;\n    readonly pageSize: number;\n    readonly rows: readonly AiopsSkillRow[];\n    readonly installedCount: number;\n}',
+  },
+  {
+    name: 'AiopsSkillQuery',
+    declaration: 'export interface AiopsSkillQuery {\n    readonly keyword?: string | undefined;\n    readonly page: number;\n    readonly pageSize: number;\n}',
+  },
+  {
+    name: 'AiopsSkillRegistryConfig',
+    declaration: 'export interface AiopsSkillRegistryConfig {\n    readonly registryOrigin: string;\n    readonly namespaceId: string;\n}',
+  },
+  {
+    name: 'AiopsSkillRow',
+    declaration: 'export interface AiopsSkillRow {\n    readonly name: string;\n    readonly version: string;\n    readonly description: string;\n    readonly status: AiopsSkillStatus;\n    readonly installed: boolean;\n    readonly invocable: boolean;\n    readonly time?: number | undefined;\n}',
+  },
+  {
+    name: 'AiopsSkillSettings',
+    declaration: 'export interface AiopsSkillSettings extends AiopsSkillRegistryConfig {\n    readonly autoDiscover: boolean;\n    readonly autoInvoke: boolean;\n}',
+  },
+  {
+    name: 'AiopsSkillStatus',
+    declaration: 'export type AiopsSkillStatus = \'editing\' | \'reviewing\' | \'online\' | \'offline\';',
   },
   {
     name: 'AnonymousTranslationProvider',
@@ -6122,6 +6705,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type McpResourceRequest = {\n    method: \'resources/list\' | \'resources/templates/list\';\n    cursor?: string;\n} | {\n    method: \'resources/read\';\n    uri: string;\n};',
   },
   {
+    name: 'MemoryRecordInput',
+    declaration: 'export interface MemoryRecordInput {\n    readonly summary: string;\n    readonly text: string;\n    readonly sessionId: string;\n    readonly agentId: string;\n}',
+  },
+  {
     name: 'Message',
     declaration: 'export type Message = MessageRoleMap[keyof MessageRoleMap];',
   },
@@ -6475,7 +7062,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'PresetDefinition',
-    declaration: 'export interface PresetDefinition {\n    readonly id: string;\n    readonly name?: string;\n    readonly description?: string;\n    readonly order?: number;\n    readonly plugins: readonly (Omit<EntryOptions, \'id\' | \'disabled\'> & {\n        id?: string;\n        disabled?: EntryOptions[\'disabled\'] | JsExpr;\n    })[];\n}',
+    declaration: 'export interface PresetDefinition {\n    readonly id: string;\n    readonly name?: string;\n    readonly description?: string;\n    readonly order?: number;\n    readonly unlisted?: boolean;\n    readonly plugins: readonly (Omit<EntryOptions, \'id\' | \'disabled\'> & {\n        id?: string;\n        disabled?: EntryOptions[\'disabled\'] | JsExpr;\n    })[];\n}',
   },
   {
     name: 'PresetOption',
@@ -6658,6 +7245,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type ReasoningEffortId = Branded<\'ReasoningEffortId\'>;',
   },
   {
+    name: 'RecordedMemory',
+    declaration: 'export interface RecordedMemory {\n    readonly id: string;\n    readonly summary: string;\n    readonly text: string;\n    readonly sessionId: string;\n    readonly agentId: string;\n    readonly agentName: string;\n    readonly time: number;\n}',
+  },
+  {
     name: 'RecurringScheduleRecord',
     declaration: 'export type RecurringScheduleRecord = EveryScheduleRecord | DailyScheduleRecord | WeeklyScheduleRecord | CronScheduleRecord;',
   },
@@ -6744,6 +7335,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'RemoteEventHostInfo',
     declaration: 'export interface RemoteEventHostInfo {\n    readonly home: string;\n}',
+  },
+  {
+    name: 'RemoteInvocation',
+    declaration: 'export interface RemoteInvocation {\n    readonly request: {\n        readonly namespace: string;\n        readonly method: string;\n        readonly args: Readonly<Record<string, unknown>>;\n    };\n    readonly service: string;\n    readonly peer: PeerScope;\n    readonly signal: AbortSignal;\n    readonly uplinkWindow?: RemoteUplinkWindow | undefined;\n    uplink<In = unknown>(): AsyncIterable<In>;\n}',
   },
   {
     name: 'RemoteStream',
@@ -7812,6 +8407,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'StoredImageAttachment',
     declaration: 'export interface StoredImageAttachment {\n    ref: ImageAttachmentRef;\n    data: Uint8Array;\n}',
+  },
+  {
+    name: 'StoredMemory',
+    declaration: 'export interface StoredMemory extends RecordedMemory {\n    readonly promotedAt: number;\n}',
   },
   {
     name: 'StreamChunk',

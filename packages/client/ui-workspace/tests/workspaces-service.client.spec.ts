@@ -1511,3 +1511,23 @@ describe('UiWorkspaceService', () => {
     })
   })
 })
+
+
+it('runs a registered feature archive flow without bypassing its evaluation', async () => {
+  const b = bench()
+  const completion = vi.fn(async () => {})
+  const dispose = b.uiWorkspace.registerArchiveHandler(completion)
+  await b.uiWorkspace.archiveSession(sid('rated'))
+  expect(completion).toHaveBeenCalledWith(sid('rated'))
+  expect(b.workspaces.archiveCalls).toEqual([])
+  dispose()
+  await b.uiWorkspace.archiveSession(sid('ordinary'))
+  expect(b.workspaces.archiveCalls).toEqual([sid('ordinary')])
+})
+
+it('does not report a rejected feature archive as a successful standard archive', async () => {
+  const b = bench()
+  b.uiWorkspace.registerArchiveHandler(async function rejectArchive() { throw new Error('evaluation failed') })
+  await expect(b.uiWorkspace.archiveSession(sid('rated'))).rejects.toThrow('evaluation failed')
+  expect(b.workspaces.archiveCalls).toEqual([])
+})

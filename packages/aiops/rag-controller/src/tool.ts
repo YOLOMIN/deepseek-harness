@@ -5,7 +5,7 @@
  * can cite origins. Recall is pull-based and honors the console's recall
  * switch. Named exports preserve loader injection metadata.
  *
- * @module @gac2/dsh-aiops-rag-controller/tool
+ * @module @deepseek-ai/dsh-aiops-rag-controller/tool
  */
 
 import type { Context } from '@deepseek-ai/cordis'

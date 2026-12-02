@@ -360,3 +360,93 @@ describe('ApiSession creation', () => {
       .rejects.toThrow('failed to ensure project directory')
   })
 })
+
+
+describe('API Session external activation ownership', () => {
+  it('rejects an externally owned cold Session before opening persistence', async () => {
+    const { ctx, agents } = await harness()
+    const inspect = vi.fn()
+    providePersistence(ctx, { list: () => Promise.resolve([]), inspect })
+    const deny = vi.fn(() => { throw new Error('external executor owns session') })
+    ctx.on('api-session/activating', deny)
+    await expect(agents.resolveAgent(SessionId('external-cold'))).rejects.toThrow('external executor owns session')
+    expect(deny).toHaveBeenCalledWith(SessionId('external-cold'))
+    expect(inspect).not.toHaveBeenCalled()
+  })
+
+  it('checks external ownership even when a live Agent exists', async () => {
+    const { ctx, agents } = await harness()
+    const live = agent(ctx, header('external-live'))
+    await ctx.agents.register(live)
+    ctx.on('api-session/activating', () => { throw new Error('external executor owns session') })
+    const outcome = await agents.resolveAgent(live.id).then(() => 'resolved', (error: Error) => error.message)
+    expect(outcome).toBe('external executor owns session')
+  })
+
+  it('rejects explicit creation before adopting an externally owned identity', async () => {
+    const { ctx, agents } = await harness()
+    ctx.on('api-session/activating', () => { throw new Error('external executor owns session') })
+    await expect(agents.createSession({ sessionId: SessionId('external-draft'), cwd: '/workspace', reusable: () => true }))
+      .rejects.toThrow('external executor owns session')
+    expect(ctx.agents.get(SessionId('external-draft'))).toBeUndefined()
+  })
+})
+
+
+describe('API Session scoped composition', () => {
+  it('awaits session-local setup after the selected preset mounts', async () => {
+    const { ctx, agents } = await harness()
+    const order: string[] = []
+    ctx.provide('agentPresets', {
+      resolve: () => Promise.resolve({ id: 'standard' }),
+      mount: () => { order.push('preset'); return Promise.resolve() },
+    } as never)
+    const local = ctx.extend({})
+    const live = agent(local, header('scoped-composition'))
+    ctx.on('api-session/configuring', async (agentCtx, configured) => {
+      await Promise.resolve()
+      expect(agentCtx).toBe(local)
+      expect(configured).toBe(live)
+      order.push('policy')
+    })
+    const composition = await agents.composeAgent(undefined)
+    await composition.setup(local, live)
+    expect(order).toEqual(['preset', 'policy'])
+  })
+
+  it('propagates scoped setup failure when no preset roster is composed', async () => {
+    const { ctx, agents } = await harness()
+    const live = agent(ctx, header('scoped-rejection'))
+    const dispose = ctx.on('api-session/configuring', () => { throw new Error('delegated identity unavailable') })
+    const composition = await agents.composeAgent(undefined)
+    await expect(composition.setup(ctx, live)).rejects.toThrow('delegated identity unavailable')
+    dispose()
+    await expect(composition.setup(ctx, live)).resolves.toBeUndefined()
+  })
+})
+
+describe('API Session runtime handoff', () => {
+  it('awaits the exact published handle before returning a restored Agent', async () => {
+    const { ctx, agents } = await harness()
+    const meta = header('runtime-handoff')
+    providePersistence(ctx, { list: () => Promise.resolve([meta]), inspect: () => Promise.resolve({ meta, events: [] }) })
+    const handle = { agent: unpublishedAgent(ctx, meta), dispose: vi.fn(async () => {}) }
+    vi.spyOn(ctx.agents, 'resume').mockResolvedValue(handle)
+    const listener = vi.fn(async (received: typeof handle) => { await Promise.resolve(); expect(received).toBe(handle) })
+    ctx.on('api-session/activated', listener)
+    await expect(agents.resolveAgent(meta.id)).resolves.toEqual({ agent: handle.agent })
+    expect(listener).toHaveBeenCalledOnce()
+    expect(handle.dispose).not.toHaveBeenCalled()
+  })
+
+  it('disposes the exact handle when runtime handoff fails', async () => {
+    const { ctx, agents } = await harness()
+    const meta = header('runtime-handoff-failed')
+    providePersistence(ctx, { list: () => Promise.resolve([meta]), inspect: () => Promise.resolve({ meta, events: [] }) })
+    const handle = { agent: unpublishedAgent(ctx, meta), dispose: vi.fn(async () => {}) }
+    vi.spyOn(ctx.agents, 'resume').mockResolvedValue(handle)
+    ctx.on('api-session/activated', () => { throw new Error('runtime admission failed') })
+    await expect(agents.resolveAgent(meta.id)).resolves.toMatchObject({ error: { code: 'gateway/internal', message: expect.stringContaining('runtime admission failed') } })
+    expect(handle.dispose).toHaveBeenCalledOnce()
+  })
+})

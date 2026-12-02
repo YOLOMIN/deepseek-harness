@@ -1,15 +1,15 @@
 ---
-description: "广汽二期智能运维控制台的智能体活动日志：会话日志投影、筛选分页与 aiopsLogs 命名空间。"
+description: "通用平台智能运维控制台的智能体活动日志：会话日志投影、筛选分页与 aiopsLogs 命名空间。"
 kind: "package-reference"
 ---
 
-# @gac2/dsh-aiops-log-controller
+# @deepseek-ai/dsh-aiops-log-controller
 
 [English](README.md) | 中文
 
 ## 概述
 
-为广汽二期智能运维控制台挂载智能体活动日志查询。本包把控制台管理的智能体（及 A2A 内部委托目标）的已提交会话事件投影为日志行——轮次边界、已提交模型输出、中断尝试、与调用配对后的工具结果——并经 `aiopsLogs` Remote 命名空间提供可筛选的分页查询。每次查询都从持久化会话日志现算，不产生会漂移的影子存储；控制台的"详情"打开所属会话的轨迹页查看。
+为通用平台智能运维控制台挂载智能体活动日志查询。本包把控制台管理的智能体（及 A2A 内部委托目标）的已提交会话事件投影为日志行——轮次边界、已提交模型输出、中断尝试、与调用配对后的工具结果——并经 `aiopsLogs` Remote 命名空间提供可筛选的分页查询。每次查询都从持久化会话日志现算，不产生会漂移的影子存储；控制台的"详情"打开所属会话的轨迹页查看。
 
 ## 目录
 
@@ -23,7 +23,9 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用此包
 
-在 Web 组合中挂载 `@gac2/dsh-aiops-log-controller`（见 `aiops.patch.yml`），与 `@gac2/dsh-aiops-agent-controller` 及会话查询服务并列。配置项包括 `maxSessions`（每次查询检查的最近会话数，默认 30）和 `innerPresetIds`（同样纳入日志视图的委托目标预设，默认 `sys-agent`/`hpc-agent`）。控制台经 `ctx.remote.aiopsLogs.query({ keyword, kind, fromMs, page, pageSize })` 查询，详情打开所属会话的轨迹页。
+在 Web 组合中挂载 `@deepseek-ai/dsh-aiops-log-controller`（见 `aiops.patch.yml`），与 `@deepseek-ai/dsh-aiops-agent-controller` 及会话查询服务并列。配置项包括 `maxSessions`（每次查询检查的最近会话数，默认 30）和 `innerPresetIds`（同样纳入日志视图的委托目标预设，默认 `sys-agent`/`hpc-agent`）。控制台经 `ctx.remote.aiopsLogs.query({ keyword, kind, fromMs, page, pageSize })` 查询，详情打开所属会话的轨迹页。
+
+诊断评价经 `aiopsLogs.archive({ sessionId, rating, note? })` 提交。`accurate` / `inaccurate` 为人工准确性判断，不从轮次正常完成推断。接口拒绝运行中的会话，等待会话持久化检查点成功后才返回成功。总览遍历完整会话集合，仅统计当前已归档且留存归档事件的受管会话；历史未评价归档不伪造准确率或耗时。耗时从非继承的首次诊断轮次开始计算至记录的归档时间。恢复的会话退出统计，重新归档后再纳入。
 
 ## 模型体验
 

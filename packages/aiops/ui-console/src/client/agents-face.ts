@@ -1,15 +1,15 @@
 /**
  * 智能体管理的浏览器数据面：经 ctx.remote.aiopsAgents 访问宿主注册表，
- * 经 uiWorkspace.startSession 以正式通道按预设打开会话。
+ * 经工作区导航正式通道按预设打开会话。
  */
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 // Type-only: pulls the ctx.remote and uiWorkspace merges into this program.
 import type {} from '@deepseek-ai/dsh-api-remotes/client'
 import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
-import type {} from '@gac2/dsh-aiops-agent-controller/remote'
+import type {} from '@deepseek-ai/dsh-aiops-agent-controller/remote'
 import type {
   AiopsAgentCreateInput, AiopsAgentRow, AiopsAgentUpdateInput,
-} from '@gac2/dsh-aiops-agent-controller/types'
+} from '@deepseek-ai/dsh-aiops-agent-controller/types'
 import { closeConsolePanel } from './initial-tab.ts'
 
 /** Agents tab data and action surface injected by the plugin apply closure. */
@@ -46,11 +46,22 @@ export function createAiopsAgentsFace(ctx: ClientContext): AiopsAgentsFace {
       try { localStorage.setItem('aiops.pendingAgent', presetId) } catch { /* 存储不可用时跳过归属标记 */ }
       // 先关闭控制台面板：面板关闭是一次布局导航，后到会取代会话导航（supersede）并丢弃新会话。
       closeConsolePanel()
-      ctx.uiWorkspace.startSession(undefined, { agentPreset: presetId })
+      const workspace = ctx.workspaces.list.getSnapshot().items.find(item =>
+        ctx.remoteAccess.source('workspace', item.workspaceId, 'session/create').getSnapshot())
+      if (workspace === undefined) {
+        ctx.uiWorkspace.startSession(undefined, { agentPreset: presetId })
+      } else {
+        void ctx.uiWorkspace.openWorkspace(workspace.workspaceId, undefined, { agentPreset: presetId })
+          .catch(reportSessionOpenFailure)
+      }
       // 触发会话树重算以完成归属落账与徽标渲染（会话异步创建，多次派发确保落账）
       for (const ms of [200, 500, 900, 1400, 2000, 2800]) {
         setTimeout(() => window.dispatchEvent(new Event('aiops-account')), ms)
       }
     },
   }
+}
+
+function reportSessionOpenFailure(reason: unknown): void {
+  console.error('Operations agent session could not be opened:', reason)
 }

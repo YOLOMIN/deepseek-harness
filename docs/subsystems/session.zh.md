@@ -1149,6 +1149,43 @@ Source: [`packages/core/session/src/index.ts`](../../packages/core/session/src/i
 
 ### `api-session/*` events
 
+<a id="api-sessionactivated--serial"></a>
+
+#### `api-session/activated` — serial
+
+Transfer an API-created runtime's exact teardown capability to trusted Host integrations. Listener failure disposes the runtime before the API returns it.
+
+```ts cordis-catalog
+/** Transfer an API-created runtime's exact teardown capability to trusted Host integrations.
+ * Listener failure disposes the runtime before the API returns it.
+ * @mode serial
+ * @param handle - published runtime and its stop-and-drain disposer.
+ */
+'api-session/activated'(handle: AgentHandle): void | Promise<void>
+```
+
+Types: [AgentHandle](core.zh.md)
+
+Source: [`packages/api/session-controller/src/agent.ts`](../../packages/api/session-controller/src/agent.ts)
+
+<a id="api-sessionactivating--serial"></a>
+
+#### `api-session/activating` — serial
+
+Reject API activation of a Session owned by an external executor.
+
+```ts cordis-catalog
+/** Reject API activation of a Session owned by an external executor.
+ * @mode serial
+ * @param sessionId - Session about to be resolved, adopted, or published by the Web API.
+ */
+'api-session/activating'(sessionId: SessionId): void | Promise<void>
+```
+
+Types: [SessionId](core.zh.md)
+
+Source: [`packages/api/session-controller/src/agent.ts`](../../packages/api/session-controller/src/agent.ts)
+
 <a id="api-sessionactivity--emit"></a>
 
 #### `api-session/activity` — emit
@@ -1187,6 +1224,45 @@ A Session became visible or its Agent was created or disposed. Consumers upsert 
 
 Source: [`packages/api/session-controller/src/types.ts`](../../packages/api/session-controller/src/types.ts)
 
+<a id="api-sessionconfiguring--serial"></a>
+
+#### `api-session/configuring` — serial
+
+Install Session-local capabilities after preset mounting and before Agent publication. A listener failure aborts Agent setup; contributions belong to agentCtx and unwind with it.
+
+```ts cordis-catalog
+/** Install Session-local capabilities after preset mounting and before Agent publication.
+ * A listener failure aborts Agent setup; contributions belong to agentCtx and unwind with it.
+ * @mode serial
+ * @param agentCtx - unpublished Agent scope owning the installed capabilities.
+ * @param agent - Agent being created or restored by the Web API.
+ */
+'api-session/configuring'(agentCtx: Context, agent: Agent): void | Promise<void>
+```
+
+Types: [Agent](core.zh.md)
+
+Source: [`packages/api/session-controller/src/agent.ts`](../../packages/api/session-controller/src/agent.ts)
+
+<a id="api-sessioncreating--waterfall"></a>
+
+#### `api-session/creating` — waterfall
+
+Wrap authenticated Remote creation before resolving placement or publishing an Agent.
+
+```ts cordis-catalog
+/** Wrap authenticated Remote creation before resolving placement or publishing an Agent.
+ * @mode waterfall
+ * @param payload - current invocation and requested Session placement.
+ * @param next - continue creation inside the caller's execution scope.
+ */
+'api-session/creating'(payload: { readonly invocation: RemoteInvocation; readonly request: SessionCreateRequest }, next: () => Promise<SessionCreateValue>): Promise<SessionCreateValue>
+```
+
+Types: [RemoteInvocation](typert.zh.md)
+
+Source: [`packages/api/session-controller/src/index.ts`](../../packages/api/session-controller/src/index.ts)
+
 <a id="api-sessionerror--emit"></a>
 
 #### `api-session/error` — emit
@@ -1206,6 +1282,45 @@ One Agent failed outside a durable turn position.
 Types: [SessionId](core.zh.md)
 
 Source: [`packages/api/session-controller/src/types.ts`](../../packages/api/session-controller/src/types.ts)
+
+<a id="api-sessionfollow-activation--bail"></a>
+
+#### `api-session/follow-activation` — bail
+
+Veto implicit Agent activation while retaining authorized history streaming. This synchronous hook can only reduce the caller's existing activation policy.
+
+```ts cordis-catalog
+/** Veto implicit Agent activation while retaining authorized history streaming.
+ * This synchronous hook can only reduce the caller's existing activation policy.
+ * @mode bail
+ * @param payload - exact Remote invocation and followed history address.
+ * @returns true to veto activation and keep following cold-safe; undefined to retain the built-in policy.
+ */
+'api-session/follow-activation'(payload: { readonly invocation: RemoteInvocation; readonly request: SessionFollowRequest }): true | void
+```
+
+Types: [RemoteInvocation](typert.zh.md)
+
+Source: [`packages/api/session-controller/src/index.ts`](../../packages/api/session-controller/src/index.ts)
+
+<a id="api-sessionprompting--waterfall"></a>
+
+#### `api-session/prompting` — waterfall
+
+Wrap validated Remote prompt admission before resolving an Agent or recording content.
+
+```ts cordis-catalog
+/** Wrap validated Remote prompt admission before resolving an Agent or recording content.
+ * @mode waterfall
+ * @param payload - current invocation and validated prompt request.
+ * @param next - continue admission inside the caller's execution scope.
+ */
+'api-session/prompting'(payload: { readonly invocation: RemoteInvocation; readonly request: SessionPromptRequest }, next: () => Promise<SessionPromptValue>): Promise<SessionPromptValue>
+```
+
+Types: [RemoteInvocation](typert.zh.md)
+
+Source: [`packages/api/session-controller/src/index.ts`](../../packages/api/session-controller/src/index.ts)
 
 <a id="api-sessionremoved--emit"></a>
 

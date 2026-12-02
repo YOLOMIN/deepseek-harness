@@ -1,0 +1,17 @@
+[Unit]
+Description=DSH Web and AIOps Gateway
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=dsh
+Group=dsh
+EnvironmentFile=/etc/dsh/service.conf
+ExecStart=/opt/dsh/current/bin/dsh
+Restart=on-failure
+RestartSec=5
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

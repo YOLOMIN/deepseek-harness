@@ -37,6 +37,12 @@ declare module '@deepseek-ai/cordis' {
      * @mode emit
      */
     'webserver/index-inject'(table: IndexInjection[]): void
+    /** Add request-specific boot rows after the shared injection table.
+     * @param table - Mutable row table after shared injections.
+     * @param request - Index request whose identity selects the boot rows.
+     * @mode emit
+     */
+    'webserver/index-request-inject'(table: IndexInjection[], request: IncomingMessage): void
   }
 }
 
@@ -579,10 +585,13 @@ export class WebServer extends Service {
    * Render one index.html body: the structured injection table first, then
    * the raw `tapIndex` transforms over the result.
    * @param html - the raw index.html body.
+   * @param request - optional authenticated HTTP request for caller-specific boot rows.
    * @returns the transformed body.
    */
-  renderIndex(html: string): string {
-    return this.applyIndexTaps(renderIndexInjections(html, this.collectIndexInjections()))
+  renderIndex(html: string, request?: IncomingMessage): string {
+    const rows = this.collectIndexInjections()
+    if (request !== undefined) this.ctx.emit('webserver/index-request-inject', rows, request)
+    return this.applyIndexTaps(renderIndexInjections(html, rows))
   }
 }
 

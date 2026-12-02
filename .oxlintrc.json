@@ -35,7 +35,9 @@
       // Shared strict type-aware rules. Source/test differences stay in the short overrides below.
       "files": [
         "packages/*/*/src/**/*.{ts,tsx}",
+        "packages/gateway/src/**/*.ts",
         "packages/*/*/tests/**/*.{ts,tsx}",
+        "packages/gateway/tests/**/*.ts",
         "apps/*/src/**/*.{ts,tsx}",
         "apps/*/tests/**/*.{ts,tsx}",
         "examples/**/*.{ts,tsx}",
@@ -152,6 +154,7 @@
     {
       "files": [
         "packages/*/*/src/**/*.{ts,tsx}",
+        "packages/gateway/src/**/*.ts",
         "apps/*/src/**/*.{ts,tsx}",
         "examples/**/*.{ts,tsx}",
         "scripts/**/*.{ts,tsx}",
@@ -199,6 +202,7 @@
     {
       "files": [
         "packages/*/*/tests/**/*.{ts,tsx}",
+        "packages/gateway/tests/**/*.ts",
         "apps/*/tests/**/*.{ts,tsx}",
         "examples/*/tests/**/*.{ts,tsx}",
         "scripts/**/*.spec.{ts,tsx}"
@@ -353,6 +357,22 @@
       "plugins": [
         "typescript"
       ]
+    },
+    {
+      "files": ["packages/gateway/**/*.ts"],
+      "rules": {
+        "curly": ["error", "all"],
+        "no-nested-ternary": "error",
+        "no-plusplus": "error",
+        "@stylistic/semi": ["error", "always"],
+        "@stylistic/max-len": ["error", {
+          "code": 100,
+          "ignoreUrls": true,
+          "ignoreStrings": true,
+          "ignoreTemplateLiterals": true,
+          "ignoreComments": true
+        }]
+      }
     }
   ]
 }

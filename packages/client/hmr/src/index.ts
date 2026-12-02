@@ -172,6 +172,9 @@ export function apply(ctx: Context, config: Config): void {
     // Comment line on open so clients/proxies see a live channel even when
     // no rebuild ever happens; EventSource frame parsing skips it naturally.
     res.write(': connected\n\n')
+    const lease = setTimeout(() => { res.end() }, 15000)
+    lease.unref()
+    res.on('close', () => { clearTimeout(lease) })
     connections.add(res)
     res.write(sseData({ type: 'graph', graph: ctx.clientModules.graph() }))
     res.on('close', () => { connections.delete(res) })

@@ -3,29 +3,29 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/aiops/mcp-controller/README.md
 /:
-  en: 83499df04eaa20b6
-  zh: 11a566ca425e6735
-/gac2-dsh-aiops-mcp-controller:
-  en: 3e0bd7c9097e3f54
-  zh: 42f3a32496f82190
-/gac2-dsh-aiops-mcp-controller/summary:
-  en: df4e3c107b313918
-  zh: 91c3cf4ed00c3736
-/gac2-dsh-aiops-mcp-controller/table-of-contents:
+  en: 0966b0388ceb3215
+  zh: 78bf303ea46c36be
+/deepseek-ai-dsh-aiops-mcp-controller:
+  en: 568e81340d819254
+  zh: ca6a3006bd38c263
+/deepseek-ai-dsh-aiops-mcp-controller/summary:
+  en: 9eb244fcf95c7248
+  zh: 3e1b0516f109ac3f
+/deepseek-ai-dsh-aiops-mcp-controller/table-of-contents:
   en: 4e53164159b5ce41
   zh: adc27a3c31c4d4ee
-/gac2-dsh-aiops-mcp-controller/use-this-package:
-  en: 26d010045908988c
-  zh: 3fbe6bd76238fc2e
-/gac2-dsh-aiops-mcp-controller/model-experience:
-  en: eb779917a1bdcfd7
-  zh: f6edbdbaa3ce40d7
-/gac2-dsh-aiops-mcp-controller/model-experience/kv-cache-effect:
+/deepseek-ai-dsh-aiops-mcp-controller/use-this-package:
+  en: 885fd86bfec777ef
+  zh: 23c1e61bafcb601d
+/deepseek-ai-dsh-aiops-mcp-controller/model-experience:
+  en: 42bb5714ac14ef08
+  zh: 1ad7ff48853ac472
+/deepseek-ai-dsh-aiops-mcp-controller/model-experience/kv-cache-effect:
   en: c8cb9885b5cdc8f3
   zh: 73b58081504ae8fc
-/gac2-dsh-aiops-mcp-controller/known-limitations-and-deferred-work:
-  en: 7a70cc2ecdb9b649
-  zh: 3b07c249cfce504b
-/gac2-dsh-aiops-mcp-controller/known-limitations-and-deferred-work/dev-note:
-  en: bd7a7ceaaaa47ce0
-  zh: 1181b1cb876f8b88
+/deepseek-ai-dsh-aiops-mcp-controller/known-limitations-and-deferred-work:
+  en: a96f841da6406410
+  zh: c1332f38dc59011a
+/deepseek-ai-dsh-aiops-mcp-controller/known-limitations-and-deferred-work/dev-note:
+  en: 60a04cf72adaed08
+  zh: e1d02dc01f3be581

@@ -200,9 +200,10 @@ export function apply(ctx: Context): void {
       uiWorkspace.archiveSession(sessionId).then(() => {
         notify({ kind: 'archived', sessionId })
       }).catch((reason: unknown) => {
+        if (reason instanceof Error && reason.name === 'AbortError') return
         const activity = activeSessionRefusal(reason)
         if (activity === undefined) {
-          console.warn('session archive rejected:', reason)
+          notify({ kind: 'archiveFailed', message: reason instanceof Error ? reason.message : String(reason) })
           return
         }
         const displayTitle = sessions.list.getSnapshot().byId[sessionId]?.displayTitle ?? sessionId

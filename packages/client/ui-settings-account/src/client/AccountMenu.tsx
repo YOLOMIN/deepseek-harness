@@ -1,12 +1,12 @@
-/** Sidebar account launcher and locally authoritative sign-out action. */
+/** Sidebar account launcher with server-verified platform identity. */
 import { useEffect, useRef, useState } from 'react'
 import {
   Toast, Menu, IconEllipsisOutlineMedium, IconPaperPlaneOutlineMedium, IconSettingsOutlineMedium, IconUserOutlineMedium,
 } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import type { InjectFace, PropsLocale, PropsRuntime, PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots'
 import { DEFAULT_OPERATIONS_PLATFORMS, operationsPlatformsFromJson } from '../operations-platform.ts'
 import type { AccountSectionInjected } from './AccountSection.tsx'
-import { operationsLogin, operationsTicketLogin, type OperationsAccount } from './operations-platform.ts'
+import { operationsLogin, platformBrowserAccount, type OperationsAccount } from './operations-platform.ts'
 import { SignOutDialog } from './SignOutDialog.tsx'
 import { SignInDialog } from './SignInDialog.tsx'
 import { LogoutIcon } from './LogoutIcon.tsx'
@@ -14,18 +14,16 @@ import { AccountAvatar } from './AccountAvatar.tsx'
 import { AccountNoticeStack } from './AccountNotice.tsx'
 import css from './AccountMenu.module.css'
 
+declare global {
+  interface Window {
+    __DSH_PUBLIC_SHELL__?: boolean
+    __DSH_PLATFORM_LINKS__?: Array<{ name: string; loginUrl: string }>
+  }
+}
+
 const PLATFORM_KEY = 'aiops.account'
 const PLATFORM_EVENT = 'aiops-account'
 const DEFAULT_PLATFORMS = DEFAULT_OPERATIONS_PLATFORMS
-
-function readPlatformAccount(): OperationsAccount | null {
-  try {
-    const raw = localStorage.getItem(PLATFORM_KEY)
-    if (!raw) return null
-    const account = JSON.parse(raw) as OperationsAccount
-    return { ...account, providerId: account.providerId ?? 'scmms' }
-  } catch { return null }
-}
 
 function writePlatformAccount(account: OperationsAccount | null): void {
   if (account) localStorage.setItem(PLATFORM_KEY, JSON.stringify(account))
@@ -54,7 +52,7 @@ const dlgBtnStyle: Record<string, string | number> = {
 }
 
 /** Account launcher composed by the settings shell. */
-export type AccountMenuProps = PropsRuntime<'settings.launcher'> & PropsLocale<'settings.account'> & InjectFace<AccountSectionInjected>
+export type AccountMenuProps = PropsRuntime<'settings.launcher'> & PropsLocale<'settings.account'> & InjectFace<AccountSectionInjected> & PropsRenderSlots<'settings.launcher.action'>
 
 /** The signed-in label stays empty while the profile loads.
  * @param props - sidebar geometry, settings navigation and account operations.
@@ -63,7 +61,7 @@ export type AccountMenuProps = PropsRuntime<'settings.launcher'> & PropsLocale<'
 export function AccountMenu({
   subscribeSessionExpired, subscribeModelSignInRequired, wide, settingsShortcut, openSettings, openOnboarding, settingsOpen,
   useAccount, useTheme, usePlatforms, signOut, hasRunningAccountTasks, refreshAccount, bonusNoticeShown, bonusNoticeDismissed,
-  contactUs, showLogin, start, cancel, avatarFailed, t,
+  contactUs, showLogin, start, cancel, avatarFailed, t, renderSlot,
 }: AccountMenuProps) {
   const anchor = useRef<HTMLDivElement>(null)
   // The launcher outlives the panel, so a false-to-true edge is one Settings entry:
@@ -93,7 +91,19 @@ export function AccountMenu({
   const trigger = useRef<HTMLButtonElement>(null)
   const [busy, setBusy] = useState(false)
   const [signOutImpact, setSignOutImpact] = useState<boolean | 'unknown'>()
-  const [platformAccount, setPlatformAccount] = useState<OperationsAccount | null>(readPlatformAccount)
+  const [platformAccount, setPlatformAccount] = useState<OperationsAccount | null>(null)
+  useEffect(() => {
+    let active = true
+    const refresh = () => {
+      void platformBrowserAccount('identity').then(value => {
+        if (active) { setPlatformAccount(value); writePlatformAccount(value) }
+      }).catch(() => { if (active) { setPlatformAccount(null); writePlatformAccount(null) } })
+    }
+    refresh()
+    const timer = setInterval(refresh, 5000)
+    window.addEventListener('focus', refresh)
+    return () => { active = false; clearInterval(timer); window.removeEventListener('focus', refresh) }
+  }, [])
   const [pfLoginOpen, setPfLoginOpen] = useState(false)
   const [pfProviderId, setPfProviderId] = useState(DEFAULT_PLATFORMS.defaultPlatformId)
   const [pfName, setPfName] = useState('')
@@ -101,39 +111,6 @@ export function AccountMenu({
   const [pfBusy, setPfBusy] = useState(false)
   const [pfErr, setPfErr] = useState('')
   const provider = providers.find(item => item.id === pfProviderId) ?? defaultProvider
-  const deepSeekWasSignedIn = useRef(signedIn)
-  useEffect(() => {
-    if (signedIn && !deepSeekWasSignedIn.current) writePlatformAccount(null)
-    deepSeekWasSignedIn.current = signedIn
-  }, [signedIn])
-  useEffect(() => {
-    const sync = () => { setPlatformAccount(readPlatformAccount()) }
-    window.addEventListener(PLATFORM_EVENT, sync)
-    window.addEventListener('storage', sync)
-    return () => {
-      window.removeEventListener(PLATFORM_EVENT, sync)
-      window.removeEventListener('storage', sync)
-    }
-  }, [])
-  useEffect(() => {
-    const m = document.cookie.match(/(?:^|;\s*)pf_ticket=([^;]+)/)
-    const ticket = m?.[1]
-    if (!ticket || !defaultProvider?.ticketLoginUrl) return
-    const selected = defaultProvider
-    document.cookie = 'pf_ticket=; Path=/; Max-Age=0'
-    void (async () => {
-      try {
-        const reply = await operationsTicketLogin(selected, ticket)
-        if (reply.status === 0 && reply.username && reply.role !== undefined) {
-          writePlatformAccount({ name: reply.username, role: reply.role, providerId: selected.id })
-        } else if (reply.status === 2 && reply.username) {
-          setPfProviderId(selected.id)
-          setPfName(reply.username)
-          setPfLoginOpen(true)
-        }
-      } catch { /* Keep both sign-in entries available when the relay is offline. */ }
-    })()
-  }, [defaultProvider])
   const requestSignOut = async () => {
     setBusy(true)
     try { setSignOutImpact(await hasRunningAccountTasks()); setOpen(false) }
@@ -144,6 +121,11 @@ export function AccountMenu({
   const beginSignIn = (): void => { setOpen(false); void start().catch(() => undefined) }
   const openPlatformLogin = (): void => {
     setOpen(false)
+    if (window.__DSH_PUBLIC_SHELL__) {
+      const platform = window.__DSH_PLATFORM_LINKS__?.[0]
+      window.location.assign(platform === undefined ? '/platform-setup' : new URL(platform.loginUrl).origin)
+      return
+    }
     setPfProviderId(defaultProvider?.id ?? DEFAULT_PLATFORMS.defaultPlatformId)
     setPfErr('')
     setPfLoginOpen(true)
@@ -155,7 +137,13 @@ export function AccountMenu({
     try {
       const reply = await operationsLogin(provider, pfName, pfPassword)
       if (reply.status === 0 && reply.role !== undefined) {
-        writePlatformAccount({ name: pfName, role: reply.role, providerId: provider.id })
+        const verified = await platformBrowserAccount('identity')
+        if (verified === null || verified.name !== pfName) {
+          setPfErr(t('platformLoginFailed'))
+          return
+        }
+        setPlatformAccount(verified)
+        writePlatformAccount(verified)
         setPfLoginOpen(false); setPfPassword('')
       } else {
         setPfErr(reply.msg || t('platformLoginFailed'))
@@ -182,6 +170,8 @@ export function AccountMenu({
         {wide && <span className={css.label}>{platformAccount?.name ?? (signedIn ? label : t('more'))}</span>}
       </button>}
       items={[
+        ...(window.__DSH_PUBLIC_SHELL__ ? [{ id: 'platform-setup', label: t('operationsNav'),
+          icon: <IconSettingsOutlineMedium size={16} /> }] : []),
         { id: 'settings', label: t('settings'), icon: <IconSettingsOutlineMedium size={16} />,
           ...(settingsShortcut === undefined ? {} : { shortcut: settingsShortcut }) },
         { id: 'contact', label: t('contactUs'), icon: <IconPaperPlaneOutlineMedium size={16} /> },
@@ -197,13 +187,19 @@ export function AccountMenu({
       ]}
       onClose={() => { setOpen(false) }}
       onSelect={(id) => {
-        if (id === 'settings') { setOpen(false); trigger.current?.focus(); openSettings() }
+        if (id === 'platform-setup') { window.location.assign('/platform-setup') }
+        else if (id === 'settings') { setOpen(false); trigger.current?.focus(); openSettings() }
         else if (id === 'contact') { setOpen(false); contactUs() }
         else if (id === 'platform-signin') openPlatformLogin()
-        else if (id === 'platform-signout') { setOpen(false); writePlatformAccount(null) }
+        else if (id === 'platform-signout') {
+          setOpen(false)
+          void platformBrowserAccount('logout').then(() => { setPlatformAccount(null); writePlatformAccount(null); window.location.reload() }).catch(() => { setExpiryNotice(true) })
+        }
         else if (id === 'deepseek-signin') beginSignIn()
         else void requestSignOut()
-      }} />
+      }}>
+      {renderSlot?.('settings.launcher.action', { closeMenu: () => { setOpen(false) } })}
+    </Menu>
     {account.loginVisible && !account.onboarding && <SignInDialog account={account} colorScheme={colorScheme}
       start={start} cancel={cancel} t={t}
       close={() => { showLogin(false) }} useApiKey={() => { showLogin(false); openOnboarding('deepseek-official') }} />}

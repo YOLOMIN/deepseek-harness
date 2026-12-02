@@ -1,7 +1,7 @@
 /**
  * Wire vocabulary of the aiopsAgents Remote namespace and the registry failure taxonomy.
  *
- * @module @gac2/dsh-aiops-agent-controller/types
+ * @module @deepseek-ai/dsh-aiops-agent-controller/types
  */
 
 /** One agent row returned by the aiopsAgents namespace. */

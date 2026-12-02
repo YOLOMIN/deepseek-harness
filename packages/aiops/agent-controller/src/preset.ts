@@ -4,7 +4,7 @@
  * Cloning the template's declared plugin list keeps created agents aligned with
  * the deployment's tool composition; only the persona prefix is replaced.
  *
- * @module @gac2/dsh-aiops-agent-controller/preset
+ * @module @deepseek-ai/dsh-aiops-agent-controller/preset
  */
 
 import type { PresetDefinition } from '@deepseek-ai/dsh-agent-preset-registry'

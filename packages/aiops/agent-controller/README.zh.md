@@ -3,13 +3,13 @@ description: "持久化的控制台智能体注册表：动态预设生命周期
 kind: "package-reference"
 ---
 
-# @gac2/dsh-aiops-agent-controller
+# @deepseek-ai/dsh-aiops-agent-controller
 
 [English](README.md) | 中文
 
 ## 概述
 
-为广汽二期智能运维控制台挂载智能体注册表。本包将智能体定义持久化到 JSON 注册表文件，并以隐藏的部署模板为模板将每个定义注册为动态 Agent 预设。首次启动时播种默认的运维智能体（统一诊断入口，内部协同 HPC 智能体与系统智能体）；此后注册表文件是唯一真源，控制台的编辑与销毁跨重启保留。`aiopsAgents` Remote 命名空间提供清单（含按预设聚合的会话统计）与创建、更新、销毁。模板预设本身不出现在清单中。
+为通用平台智能运维控制台挂载智能体注册表。本包将智能体定义持久化到 JSON 注册表文件，并以隐藏的部署模板为模板将每个定义注册为动态 Agent 预设。首次启动时播种默认的运维智能体（统一诊断入口，内部协同 HPC 智能体与系统智能体）；此后注册表文件是唯一真源，控制台的编辑与销毁跨重启保留。`aiopsAgents` Remote 命名空间提供清单（含按预设聚合的会话统计）与创建、更新、销毁。模板预设本身不出现在清单中。
 
 ## 目录
 
@@ -23,7 +23,7 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用此包
 
-在 Web 组合中挂载 `@gac2/dsh-aiops-agent-controller`（见 `aiops.patch.yml`），与预设注册表、会话持久化并列。配置项包括 `storePath`（注册表 JSON 路径，默认 `~/.dsh/storages/aiops-agents.json`）、`templatePresetId`（注册智能体时克隆的模板预设，默认 `os-agent`）、`modelLabel`（卡片模型标注；不支持按智能体覆盖模型）、`templateWaitMs`（模板预设就绪的启动等待上限）和 `seedAgentsJson`（注册表文件尚不存在时播种的定义，JSON 编码）。浏览器控制台经 `ctx.remote.aiopsAgents` 读取与变更清单；`ClientSessions.create({ agentPreset })` 将新会话绑定到任一列出的预设。
+在 Web 组合中挂载 `@deepseek-ai/dsh-aiops-agent-controller`（见 `aiops.patch.yml`），与预设注册表、会话持久化并列。配置项包括 `storePath`（注册表 JSON 路径，默认 `~/.dsh/storages/aiops-agents.json`）、`templatePresetId`（注册智能体时克隆的模板预设，默认 `os-agent`）、`modelLabel`（卡片模型标注；不支持按智能体覆盖模型）、`templateWaitMs`（模板预设就绪的启动等待上限）和 `seedAgentsJson`（注册表文件尚不存在时播种的定义，JSON 编码）。浏览器控制台经 `ctx.remote.aiopsAgents` 读取与变更清单；`ClientSessions.create({ agentPreset })` 将新会话绑定到任一列出的预设。
 
 ## 模型体验
 
@@ -46,3 +46,7 @@ kind: "package-reference"
 ### 开发说明
 
 注册表文件是动态智能体唯一的写方真源，写盘原子化（先写同目录临时文件再改名）。预设注册是宿主侧职责：命名空间先持久化，再向 `agentPresets` 注册或注销预设，因此注册失败不会留下没有可见诊断的持久化定义。
+
+## 职责与首次接入
+
+diagnosis 入口负责原生诊断提示词、委托执行生命周期和持久化会话归属。Gateway 是调用方，不持有智能体业务规则；既有归属文件和会话标识不变。

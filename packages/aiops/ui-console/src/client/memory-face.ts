@@ -8,8 +8,8 @@ import { SessionId } from '@deepseek-ai/dsh-session/types'
 // Type-only: pulls the ctx.remote and uiWorkspace merges into this program.
 import type {} from '@deepseek-ai/dsh-api-remotes/client'
 import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
-import type {} from '@gac2/dsh-aiops-memory-controller/remote'
-import type { AiopsMemoryDetail, AiopsMemoryPage, AiopsMemoryQuery, AiopsRecallConfig, AiopsRecallConfigInput } from '@gac2/dsh-aiops-memory-controller/types'
+import type {} from '@deepseek-ai/dsh-aiops-memory-controller/remote'
+import type { AiopsMemoryDetail, AiopsMemoryPage, AiopsMemoryQuery, AiopsRecallConfig, AiopsRecallConfigInput } from '@deepseek-ai/dsh-aiops-memory-controller/types'
 
 /** Memory tab data and action surface injected by the plugin apply closure. */
 export interface AiopsMemoryFace {

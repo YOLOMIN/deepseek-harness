@@ -14,7 +14,7 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { assertNever } from '@deepseek-ai/dsh-util-values'
 import { workspaceTitleOf } from '@deepseek-ai/dsh-util-workspace-path'
 
-/* ---------- GAC2 平台账户会话隔离（联调级：前端归属标记 + 列表过滤） ---------- */
+/* ---------- Platform 平台账户会话隔离（联调级：前端归属标记 + 列表过滤） ---------- */
 /** 平台账户共享状态 localStorage 键（与 ui-settings-account / 智能运维控制台插件一致）。 */
 const PF_ACCOUNT_KEY = 'aiops.account'
 /** 会话归属标记：sessionId -> 平台账号名。 */
@@ -147,7 +147,7 @@ export interface SessionNode {
   title: string
   /** The provisional blank session (renderer shows the localized New Session title). */
   blank: boolean
-  /** GAC2：所属智能体实例 key（联调级前端归属标记，无归属为 undefined）。 */
+  /** Platform：所属智能体实例 key（联调级前端归属标记，无归属为 undefined）。 */
   agentKey?: string
   /** A Session-scoped UI consumer is awaiting this user. */
   pendingInteraction?: SessionPendingInteractionStatus
@@ -544,7 +544,7 @@ export function deriveGroups(
   statuses: SessionStatuses,
   view: TreeView,
 ): GroupNode[] {
-  // GAC2：按平台账户过滤会话归属（联调级隔离，见文件头部说明）
+  // Platform：按平台账户过滤会话归属（联调级隔离，见文件头部说明）
   list = filterSessionsByPlatformAccount(list)
   const archived = new Set(rowState.archivedSessionIds)
   const pinned = new Set(rowState.pinnedSessionIds)
@@ -655,7 +655,7 @@ export function deriveSearchResults(
   content: { items: readonly SessionSearchResultItem[]; hasMore: boolean },
   limit: number,
 ): SearchResultSet {
-  // GAC2：搜索结果同样按平台账户过滤会话归属
+  // Platform：搜索结果同样按平台账户过滤会话归属
   list = filterSessionsByPlatformAccount(list)
   const q = query.trim().toLowerCase()
   if (q === '') return { items: [], hasMore: false }

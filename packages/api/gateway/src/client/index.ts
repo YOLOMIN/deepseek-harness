@@ -169,11 +169,12 @@ class ClientRemoteService extends Service implements ClientRemote {
     }
     // API callers retain a lifecycle socket even when they do not receive events.
     // HTTP dispatch never waits for this independent connection attempt.
-    if (connection.rpc.open === undefined) this.streams.start()
+    const publicShell = (globalThis as { __DSH_PUBLIC_SHELL__?: boolean }).__DSH_PUBLIC_SHELL__ === true
+    if (!publicShell && connection.rpc.open === undefined) this.streams.start()
     let disposed = false
     let loop: ReturnType<ConnectionHandle['start']> | undefined
     const start = (): void => {
-      if (disposed || connection.interactions === 'none') return
+      if (disposed || publicShell || connection.interactions === 'none') return
       if (connection.rpc.open === undefined) this.streams.start()
       loop = connection.start({
         onConnected: () => { this.ownerCtx.emit('connection/reset') },

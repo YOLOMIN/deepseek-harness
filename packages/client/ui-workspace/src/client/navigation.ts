@@ -93,6 +93,12 @@ export interface UiWorkspace {
    */
   archiveSession(sessionId: SessionId, options?: { readonly stopActivity?: boolean }): Promise<void>
   /**
+   * Register a feature-owned archive flow; undefined delegates to the standard archive.
+   * @param handler - returns a completion promise for sessions handled by the feature.
+   * @returns disposer that removes only this registration.
+   */
+  registerArchiveHandler(handler: (sessionId: SessionId) => Promise<void> | undefined): () => void
+  /**
    * Unarchive a Session, restoring it to its recorded Workspace position.
    * @param sessionId - Session to unarchive.
    */
@@ -160,6 +166,7 @@ class UiWorkspaceService extends Service implements UiWorkspace {
     {}, { persist: { name: 'dsh.sessions.current' } },
   )
   private mainReference: SessionReference | undefined
+  private readonly archiveHandlers = new Set<(sessionId: SessionId) => Promise<void> | undefined>()
 
   /**
    * @param ctx - Client root Context.
@@ -365,8 +372,22 @@ class UiWorkspaceService extends Service implements UiWorkspace {
   }
 
   async archiveSession(sessionId: SessionId, options: { readonly stopActivity?: boolean } = {}): Promise<void> {
+    if (options.stopActivity !== true) {
+      for (const handler of this.archiveHandlers) {
+        const completion = handler(sessionId)
+        if (completion === undefined) continue
+        await completion
+        if (this.mainReference?.sessionId === sessionId) this.clearMain()
+        return
+      }
+    }
     await this.workspaces.archiveSession(sessionId, options)
     if (this.mainReference?.sessionId === sessionId) this.clearMain()
+  }
+
+  registerArchiveHandler(handler: (sessionId: SessionId) => Promise<void> | undefined): () => void {
+    this.archiveHandlers.add(handler)
+    return () => { this.archiveHandlers.delete(handler) }
   }
 
   async unarchiveSession(sessionId: SessionId): Promise<void> {

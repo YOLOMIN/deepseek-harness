@@ -1,0 +1,28 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "lib/types",
+    "tsBuildInfoFile": "lib/tsconfig.host.tsbuildinfo",
+    "jsx": "react-jsx"
+  },
+  "files": [
+    "src/index.ts",
+    "src/client/catalog.ts",
+    "src/client/locales.ts"
+  ],
+  "references": [
+    {
+      "path": "../../../vendor/cordis"
+    },
+    {
+      "path": "../../host/webserver"
+    },
+    {
+      "path": "../../typert/registry"
+    },
+    {
+      "path": "../../typert/protocol"
+    }
+  ]
+}

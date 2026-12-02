@@ -58,6 +58,17 @@
     },
     {
       "path": "../product-analytics/tsconfig.client.json"
+    },
+    {
+      "path": "../connection/tsconfig.host.json"
+    },
+    {
+      "path": "./tsconfig.host.json"
     }
+  ],
+  "exclude": [
+    "src/platform-setup.ts",
+    "src/platform-setup-page.ts",
+    "src/index.ts"
   ]
 }

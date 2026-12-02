@@ -50,6 +50,12 @@ export { REGION_BEGIN, REGION_END }
  * errors, so the partition can never silently drift from the service API.
  */
 export const SERVICE_PAGE: Record<string, string> = {
+  aiopsAgentController: 'aiops.md',
+  aiopsLogController: 'aiops.md',
+  aiopsMcpController: 'aiops.md',
+  aiopsMemoryController: 'aiops.md',
+  aiopsRagController: 'aiops.md',
+  aiopsSkillController: 'aiops.md',
   translator: 'translation.md',
   cotTranslation: 'translation.md',
   speechToText: 'voice-input.md',
@@ -170,6 +176,7 @@ export const SERVICE_PAGE: Record<string, string> = {
  * to a model as `cordis_runtime_inspect what:"client"`).
  */
 export const SERVICE_WALK_EXEMPTIONS: Record<string, string> = {
+  platformExecutionPolicy: 'Process-local executor policy installation marker, not a callable service — packages/gateway/README.md owns the contract',
   invocation: 'not a service: per-call accessor (RemoteInvocation | undefined) the Gateway derives for each Remote call — packages/api/gateway/README.md owns the contract',
   webTerminals: 'client-side terminal view models — packages/api/terminal-controller/README.md owns the API',
   appReady: 'not a service: launcher-provided successful-startup signal — packages/boot/cmdline/README.md owns the launcher contract',
@@ -285,6 +292,7 @@ export const EVENT_WALK_EXEMPTIONS: Record<string, string> = {
  */
 export const LINK_MAP: Readonly<Record<string, string>> = {
   Principal: 'typert.md',
+  RemoteInvocation: 'typert.md',
   PrincipalMap: 'typert.md',
   RemoteAccessResource: 'typert.md',
   RemoteAccessResourceKind: 'typert.md',
@@ -868,8 +876,22 @@ export const FOUNDATION_TYPE_NAMES: ReadonlySet<string> = new Set([
   'Uint8Array',
 ])
 
+const AIOPS_TYPE_LINK_EXEMPTIONS = Object.fromEntries([
+  'AiopsAgentRow', 'AiopsAgentCreateInput', 'AiopsAgentUpdateInput',
+  'AiopsLogPage', 'AiopsLogQuery', 'AiopsLogDetail',
+  'AiopsMcpQuery', 'AiopsMcpServerPage', 'AiopsMcpServerDetail', 'AiopsMcpRegisterInput', 'AiopsMcpSettings', 'AiopsMcpConnectionTest',
+  'StoredMemory', 'MemoryRecordInput', 'AiopsMemoryPage', 'AiopsMemoryQuery', 'AiopsMemoryDetail',
+  'AiopsRecallConfig', 'AiopsRecallConfigInput',
+  'AiopsRagBasePage', 'AiopsRagBaseQuery', 'AiopsRagBaseCreateInput',
+  'AiopsRagDocumentPage', 'AiopsRagDocumentQuery', 'AiopsRagUploadInput',
+  'AiopsRagChunkPage', 'AiopsRagChunkQuery', 'AiopsRagSearchHit', 'AiopsRagSearchInput',
+  'AiopsRagBaseUpdateInput', 'AiopsRagChunkUpdateInput', 'AiopsRagSettings', 'AiopsRagModelOption', 'AiopsRagConnectionTest',
+  'AiopsSkillPage', 'AiopsSkillQuery', 'AiopsSkillDetail', 'AiopsSkillSettings', 'AiopsSkillRegistryConfig', 'AiopsSkillConnectionTest',
+].map(name => [name, 'AIOps wire contracts are owned by packages/aiops/*/src/types.ts']))
+
 /** Project types deliberately documented outside the subsystems catalog. */
 export const TYPE_LINK_EXEMPTIONS: Readonly<Record<string, string>> = {
+  ...AIOPS_TYPE_LINK_EXEMPTIONS,
   ProductEvent: 'Desktop event fields are owned by packages/client/product-analytics/README.md and src/events.ts',
   ConnectionFetchHandler: 'shared Fetch dispatch is owned by packages/client/connection/src/rpc.ts',
   ConnectionRequestRejection: 'transport rejection status is owned by packages/client/connection/src/rpc.ts',

@@ -1,0 +1,78 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "lib/types",
+    "types": [
+      "node"
+    ]
+  },
+  "include": [
+    "src"
+  ],
+  "references": [
+    {
+      "path": "../api/gateway/tsconfig.host.json"
+    },
+    {
+      "path": "../api/session-controller/tsconfig.host.json"
+    },
+    {
+      "path": "../../vendor/cordis"
+    },
+    {
+      "path": "../../vendor/schemastery"
+    },
+    {
+      "path": "../client/connection/tsconfig.host.json"
+    },
+    {
+      "path": "../host/webserver"
+    },
+    {
+      "path": "../credentials/credentials"
+    },
+    {
+      "path": "../credentials/credentials-local"
+    },
+    {
+      "path": "../core/session"
+    },
+    {
+      "path": "../workspace/workspace"
+    },
+    {
+      "path": "../typert/protocol"
+    },
+    {
+      "path": "../api/remote-access/tsconfig.host.json"
+    },
+    {
+      "path": "../core/tools"
+    },
+    {
+      "path": "../core/system-prompt"
+    },
+    {
+      "path": "../llm/llm"
+    },
+    {
+      "path": "../core/agent"
+    },
+    {
+      "path": "../core/scope"
+    },
+    {
+      "path": "../settings/settings"
+    },
+    {
+      "path": "../aiops/agent-controller"
+    },
+    {
+      "path": "../aiops/mcp-controller"
+    },
+    {
+      "path": "../aiops/ui-console"
+    }
+  ]
+}

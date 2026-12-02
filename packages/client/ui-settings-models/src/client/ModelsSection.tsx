@@ -351,6 +351,19 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace; renderS
     )
   }
 
+  if (state.catalog !== undefined) {
+    return <div className={styles['section']}>
+      <h2 className={styles['title']}>{t('title')}</h2>
+      <p className={styles['notice']}>{t('catalogReadOnly')}</p>
+      {state.catalog.groups.map(group => <section key={group.id}>
+        <h3>{group.name}</h3>
+        <ul>{group.models.map(model => <li key={model.id}>{model.name} ({model.id})</li>)}</ul>
+      </section>)}
+      {state.catalog.groups.length === 0 ? <p>{t('catalogEmpty')}</p> : null}
+      {state.catalog.failures.map(failure => <p key={failure.id} role="alert">{failure.name}: {failure.message}</p>)}
+    </div>
+  }
+
   // The saved provider as the directory currently names it. The route id is
   // what the apply cannot change, so it is what the notice is keyed by; a row
   // the same apply removed keeps the captured identity, since nothing newer

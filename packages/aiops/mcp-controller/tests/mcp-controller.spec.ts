@@ -3,7 +3,8 @@ import { resolve } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import AiopsMcpController from '../src/index.ts'
+import z from '@deepseek-ai/schemastery'
+import AiopsMcpController, { Config as ConfigSchema } from '../src/index.ts'
 import type { Config } from '../src/index.ts'
 
 function fixture() {
@@ -45,7 +46,7 @@ const SERVER = {
   name: 'ks-scmms-ops',
   description: '高性能集群监控平台运维能力',
   version: '1.0.0',
-  remotes: [{ type: 'streamable-http', url: 'null://192.168.10.95:9091/mcp' }],
+  remotes: [{ type: 'streamable-http', url: 'null://platform.example.test:9091/mcp' }],
 }
 
 const SETTINGS = {
@@ -68,7 +69,7 @@ describe('AiopsMcpController.list', () => {
       name: 'ks-scmms-ops',
       version: '1.0.0',
       transport: 'streamable-http',
-      url: 'http://192.168.10.95:9091/mcp',
+      url: 'http://platform.example.test:9091/mcp',
       connected: false,
     })
     expect(page.connectedCount).toBe(0)
@@ -107,6 +108,20 @@ describe('AiopsMcpController.list', () => {
 })
 
 describe('AiopsMcpController settings', () => {
+  it('has no deployment-specific console address default', () => {
+    const [config] = z.resolve({ registryOrigin: 'http://registry.example.test:9080' }, ConfigSchema, {}) as [Config]
+    expect(config.consoleOrigin).toBe('')
+  })
+
+  it('refuses console login without an explicitly configured URL', async () => {
+    const { controller } = fixture()
+    const calls: string[] = []
+    stubFetch((url) => { calls.push(url); return { json: { servers: [] } } })
+    await expect(controller.testSettings({ ...SETTINGS, consoleOrigin: '' }))
+      .rejects.toMatchObject({ code: 'aiops-mcp/invalid' })
+    expect(calls.every(url => url.startsWith(SETTINGS.registryOrigin))).toBe(true)
+  })
+
   it('falls back to plugin config and honors the persisted override', async () => {
     const { controller, dir } = fixture()
     expect(await controller.getSettings()).toEqual({
@@ -135,6 +150,44 @@ describe('AiopsMcpController settings', () => {
     const { controller } = fixture()
     await expect(controller.saveSettings({ ...SETTINGS, registryOrigin: 'nope' }))
       .rejects.toMatchObject({ code: 'aiops-mcp/invalid' })
+  })
+})
+
+describe('AiopsMcpController.testSettings', () => {
+  it('verifies the registry, fresh console login and endpoint handshakes without mounting', async () => {
+    const { controller } = fixture()
+    const methods: string[] = []
+    stubFetch((url, init) => {
+      if (url.includes('/v0/servers')) return { json: { servers: [{ server: SERVER }] } }
+      if (url.endsWith('/v1/auth/login')) return { json: { accessToken: 'fresh-console-token' } }
+      const body = JSON.parse(init?.body ?? '{}') as { method?: string }
+      methods.push(body.method ?? '')
+      if (body.method === 'initialize') return { json: { result: {} }, headers: { 'mcp-session-id': 's1' } }
+      if (body.method === 'notifications/initialized') return { json: {} }
+      return { json: { result: { tools: [{ name: 'node-list', description: 'list' }, { name: 'alarm-list', description: 'alarms' }] } } }
+    })
+    const result = await controller.testSettings(SETTINGS)
+    expect(result).toMatchObject({ serverCount: 1, toolCount: 2 })
+    expect(methods).toEqual(['initialize', 'notifications/initialized', 'tools/list'])
+    expect(JSON.stringify(result)).not.toContain('fresh-console-token')
+    expect(JSON.stringify(result)).not.toContain(SETTINGS.consolePassword)
+  })
+
+  it('reports console authentication and endpoint HTTP failures', async () => {
+    const { controller } = fixture()
+    stubFetch((url) => {
+      if (url.includes('/v0/servers')) return { json: { servers: [] } }
+      return { status: 403, json: {} }
+    })
+    await expect(controller.testSettings(SETTINGS)).rejects.toThrow('HTTP 403')
+    stubFetch((url, init) => {
+      if (url.includes('/v0/servers')) return { json: { servers: [{ server: SERVER }] } }
+      if (url.endsWith('/v1/auth/login')) return { json: { accessToken: 'token' } }
+      const body = JSON.parse(init?.body ?? '{}') as { method?: string }
+      if (body.method === 'initialize') return { status: 401, json: {} }
+      return { json: {} }
+    })
+    await expect(controller.testSettings(SETTINGS)).rejects.toThrow('握手失败：HTTP 401')
   })
 })
 
@@ -178,7 +231,7 @@ describe('AiopsMcpController register/unregister', () => {
       if (url.includes('/v0/servers')) return { json: { servers: [] } }
       if (url.endsWith('/v1/auth/login')) return { json: { accessToken: 'tok-console' } }
       if (url.includes('/v3/console/ai/mcp')) return { json: { code: 0, data: 'id-1' } }
-      if (url.includes('192.168.10.95:9091/mcp')) {
+      if (url.includes('platform.example.test:9091/mcp')) {
         const body = JSON.parse(init?.body ?? '{}') as { method?: string }
         if (body.method === 'initialize') return { json: { result: { capabilities: {} } }, headers: { 'mcp-session-id': 's1' } }
         if (body.method === 'notifications/initialized') return { json: {} }
@@ -188,7 +241,7 @@ describe('AiopsMcpController register/unregister', () => {
       }
       return { status: 404, json: {} }
     })
-    const result = await controller.register({ name: 'ks-scmms-ops', description: 'd', url: 'http://192.168.10.95:9091/mcp' })
+    const result = await controller.register({ name: 'ks-scmms-ops', description: 'd', url: 'http://platform.example.test:9091/mcp' })
     expect(result).toEqual({ registered: true, toolCount: 1 })
     const write = calls.find(call => call.url.includes('/v3/console/ai/mcp'))
     expect(write?.method).toBe('POST')
@@ -216,5 +269,39 @@ describe('AiopsMcpController register/unregister', () => {
       .rejects.toMatchObject({ code: 'aiops-mcp/invalid' })
     await expect(controller.register({ name: 'bad name!', description: '', url: 'http://x.test/mcp' }))
       .rejects.toMatchObject({ code: 'aiops-mcp/invalid' })
+  })
+})
+
+describe('managed MCP execution catalog', () => {
+  function enableHandshake(): void {
+    stubFetch((url, init) => {
+      if (url.includes('/v0/servers')) return { json: { servers: [{ server: SERVER }] } }
+      const rpc = JSON.parse(init?.body ?? '{}') as { method?: string }
+      return { json: { result: rpc.method === 'tools/list' ? { tools: [{ name: 'nodes', description: 'list nodes' }] } : {} } }
+    })
+  }
+  it('persists explicit connection names and removes disconnected capabilities', async () => {
+    const { controller } = fixture()
+    enableHandshake()
+    await controller.connect({ name: SERVER.name })
+    expect(controller.allowsTool(`mcp__${SERVER.name}__nodes`)).toBe(true)
+    expect(controller.allowsTool('mcp__other__nodes')).toBe(false)
+    await controller.restoreConnections()
+    expect((await controller.list({ page: 1, pageSize: 10 })).connectedCount).toBe(1)
+    await controller.disconnect({ name: SERVER.name })
+    await controller.restoreConnections()
+    expect(controller.allowsTool(`mcp__${SERVER.name}__nodes`)).toBe(false)
+  })
+  it('revokes approved capabilities when credentials change or invocation is disabled', async () => {
+    const { controller } = fixture()
+    enableHandshake()
+    await controller.connect({ name: SERVER.name })
+    await controller.saveSettings(SETTINGS)
+    expect(controller.allowsTool(`mcp__${SERVER.name}__nodes`)).toBe(false)
+    await controller.connect({ name: SERVER.name })
+    await controller.saveSettings({ ...SETTINGS, autoInvoke: false })
+    await controller.restoreConnections()
+    expect(controller.allowsTool(`mcp__${SERVER.name}__nodes`)).toBe(false)
+    await expect(controller.connect({ name: SERVER.name })).rejects.toMatchObject({ code: 'aiops-mcp/disabled' })
   })
 })

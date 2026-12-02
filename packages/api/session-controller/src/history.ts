@@ -115,9 +115,10 @@ export class SessionHistoryController {
    * Follow events appended after an initial cursor on one durable address.
    * @param request - durable address and last committed sequence already held by the caller.
    * @param signal - stream cancellation owned by the Remote carrier.
+   * @param activate - whether the caller may promote a prepared history observation to a live Agent.
    * @returns a complete opening snapshot followed by gap-free durable events and opted-in assistant frames.
    */
-  async *follow(request: SessionFollowRequest, signal: AbortSignal): AsyncIterable<SessionFollowFrame> {
+  async *follow(request: SessionFollowRequest, signal: AbortSignal, activate = true): AsyncIterable<SessionFollowFrame> {
     validateHistoryWindow(request)
     const { address } = request
     const target = addressId(address)
@@ -201,7 +202,7 @@ export class SessionHistoryController {
           : projectionBlock(source.projections),
         ...assistantStream === undefined ? {} : { assistantStream },
       }
-      if (address.kind === 'session' && source.source === 'prepared') {
+      if (activate && address.kind === 'session' && source.source === 'prepared') {
         const promotion = source.retain()
         try {
           this.promote(promotion)

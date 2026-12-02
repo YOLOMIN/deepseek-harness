@@ -6,7 +6,7 @@
  * the tool name and an argument excerpt). Everything else stays in the session
  * trace, not the log list.
  *
- * @module @gac2/dsh-aiops-log-controller/projection
+ * @module @deepseek-ai/dsh-aiops-log-controller/projection
  */
 
 import type { SessionEvent } from '@deepseek-ai/dsh-session'

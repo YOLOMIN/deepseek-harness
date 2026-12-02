@@ -126,3 +126,6 @@ These limits define what the reload driver does not preserve or restore. They ar
 None.
 
 </details>
+
+
+Browser event streams close while a page is hidden and reconnect with a full graph when visible. The server renews SSE connections every 15 seconds so stale pages cannot permanently occupy all HTTP/1.1 connection slots and block management RPCs.

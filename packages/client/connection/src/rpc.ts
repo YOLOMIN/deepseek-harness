@@ -118,7 +118,13 @@ export interface ConnectionIndexResponse {
 /** Outcome of admitting one request: the Peer it speaks for, or the status refusing it. */
 export type PeerAdmission =
   | { readonly peer: PeerScope }
-  | { readonly rejection: 401 | 403 }
+  | {
+    readonly rejection: 401 | 403
+    /** Public sign-in HTML for index requests only; never admits an API Peer. */
+    readonly publicIndex?: string
+    /** Serve the native index without admitting an API Peer. */
+    readonly publicShell?: boolean
+  }
 
 /** Socket admission claims API ownership until its carrier calls release, including failed upgrades. */
 export type ConnectionAdmission =
@@ -204,6 +210,26 @@ export interface HostConnectionRpc {
 
 /** Host `ctx.connection` members consumed by transport-independent adapters. */
 export interface HostConnectionHandle {
+  /** Verify the DSH deployment administrator independently from delegated platform identity.
+   * @param request - trusted request carrying an owner cookie.
+   * @returns whether the deployment administrator cookie is valid.
+   */
+  isOwnerAuthenticated(request: ConnectionTrustRequest): boolean
+
+  /** Exchange an owner launch token without selecting any platform identity provider.
+   * @param request - root index request with a launch token.
+   * @param response - response owned on redirect or failure.
+   * @returns whether the administrator cookie already authorizes the request.
+   */
+  authorizeOwnerIndex(request: ConnectionIndexRequest, response: ConnectionIndexResponse): boolean
+
+  /**
+   * Register a browser identity provider before owner-cookie authentication.
+   * @param admit - undefined for unrelated requests; a Peer or rejection for owned credentials.
+   * @returns disposer removing the provider with its consumer scope.
+   */
+  registerBrowserAdmission(admit: (request: ConnectionTrustRequest) => PeerAdmission | undefined): () => Promise<void>
+
   /** Generic RPC channel registry. */
   readonly rpc: HostConnectionRpc
   /** Exact Fetch routes for streaming or browser-native responses. */

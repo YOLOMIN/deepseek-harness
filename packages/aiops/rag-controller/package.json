@@ -1,5 +1,5 @@
 {
-  "name": "@gac2/dsh-aiops-rag-controller",
+  "name": "@deepseek-ai/dsh-aiops-rag-controller",
   "description": "AIOps RAG knowledge-base management: KBMatrix data-infra proxy behind the aiopsRag browser namespace (bases, documents, chunks, upload, retrieval test)",
   "version": "0.1.0",
   "private": true,

@@ -125,3 +125,43 @@ it('stays silent when disposal aborts a page-transport request in flight', async
   await Promise.resolve()
   expect(errors).not.toHaveBeenCalled()
 })
+
+
+it('releases the HTTP event stream while hidden and resynchronizes on return', async () => {
+  const ctx = new Context()
+  provideModules(ctx, vi.fn(), vi.fn())
+  const listeners = new Map<string, () => void>()
+  const page = {
+    visibilityState: 'visible',
+    addEventListener: (name: string, listener: () => void) => { listeners.set(name, listener) },
+    removeEventListener: (name: string) => { listeners.delete(name) },
+  }
+  vi.stubGlobal('document', page)
+  const close = vi.fn()
+  const opened = vi.fn()
+  vi.stubGlobal('EventSource', class {
+    constructor() { opened() }
+    close = close
+    addEventListener() {}
+  })
+  const fiber = ctx.plugin({ apply, inject })
+  try {
+    await fiber.await()
+    expect(opened).toHaveBeenCalledOnce()
+    page.visibilityState = 'hidden'
+    listeners.get('visibilitychange')!()
+    expect(close).toHaveBeenCalledOnce()
+    listeners.get('visibilitychange')!()
+    expect(close).toHaveBeenCalledOnce()
+    page.visibilityState = 'visible'
+    listeners.get('visibilitychange')!()
+    expect(opened).toHaveBeenCalledTimes(2)
+    listeners.get('visibilitychange')!()
+    expect(opened).toHaveBeenCalledTimes(2)
+  } finally {
+    await fiber.dispose()
+    await ctx.fiber.dispose()
+  }
+  expect(close).toHaveBeenCalledTimes(2)
+  expect(listeners.size).toBe(0)
+})

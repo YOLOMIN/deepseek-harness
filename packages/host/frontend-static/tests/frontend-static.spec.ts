@@ -165,6 +165,13 @@ describe('real Loader composition', () => {
       expect(base).toBeLessThan(got.body.indexOf('<link rel="preload" as="script" href="plugins/boot.js">'))
       expect(base).toBeLessThan(got.body.indexOf('<script>window.__T__=1</script>'))
     }
+    const offRequest = loaded.on('webserver/index-request-inject', (rows, req) => {
+      rows.push({ kind: 'global', name: '__REQUEST_MARKER__', value: req.headers['x-test-marker'] ?? null })
+    })
+    const callerPage = await request(port, '/', authenticated({ headers: { 'x-test-marker': 'caller-one' } }))
+    expect(callerPage.body).toContain('globalThis["__REQUEST_MARKER__"] = "caller-one"')
+    expect((await request(port, '/', authenticated())).body).toContain('globalThis["__REQUEST_MARKER__"] = null')
+    offRequest()
     offRows()
     expect(await request(port, '/', authenticated({ method: 'HEAD' }))).toEqual({
       status: 200,

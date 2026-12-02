@@ -1,6 +1,10 @@
 /** Browser client for the common operations authentication adapter protocol. */
 import type { OperationsPlatformConfig } from '../operations-platform.ts'
 
+declare global {
+  interface Window { __DSH_PLATFORM_AUTH_ORIGIN__?: string }
+}
+
 /** Locally displayed operations account and its owning provider. */
 export interface OperationsAccount {
   name: string
@@ -71,4 +75,36 @@ export async function operationsHealth(platform: OperationsPlatformConfig): Prom
   if (!platform.healthUrl) return false
   const response = await fetch(platform.healthUrl)
   return response.ok
+}
+
+/** Read or revoke the server-owned platform identity over the authenticated Host channel.
+ * @param action - account operation, never a username supplied by the browser.
+ * @returns verified display account, or null after logout or when no platform session exists.
+ */
+export async function platformBrowserAccount(action: 'identity' | 'logout'): Promise<OperationsAccount | null> {
+  const origin = window.__DSH_PLATFORM_AUTH_ORIGIN__
+  if (origin === undefined) {
+    if (action === 'identity') return null
+    throw new Error('Platform account service is not configured')
+  }
+  const endpoint = new URL(`/platform-auth/${action}`, origin)
+  const response = await fetch(endpoint.href, {
+    method: 'POST', credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    body: '{}',
+  })
+  if (!response.ok) {
+    if (action === 'identity') return null
+    throw new Error('Platform sign-out failed')
+  }
+  const body = recordOf(await response.json())
+  const result = recordOf(body?.result)
+  if (result?.ok !== true) {
+    if (action === 'identity') return null
+    throw new Error('Platform sign-out failed')
+  }
+  if (action === 'logout') return null
+  const value = recordOf(result.value)
+  if (typeof value?.name !== 'string' || typeof value.role !== 'number') return null
+  return { name: value.name, role: value.role, providerId: typeof value.providerId === 'string' ? value.providerId : 'scmms' }
 }

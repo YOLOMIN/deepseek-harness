@@ -1,0 +1,28 @@
+# Bilingual-pair consistency record for 2026-11-20-aiops-diagnosis-evaluation.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/persistence-changes/2026-11-20-aiops-diagnosis-evaluation.md
+/:
+  en: 3d5a424ae7d7e46b
+  zh: c22a8e4a62d8cc1a
+/2026-11-20-aiops-diagnosis-evaluation:
+  en: d0091eb5145b1472
+  zh: ecc245b35b105b70
+/2026-11-20-aiops-diagnosis-evaluation/summary:
+  en: 26555ee88f0e41e8
+  zh: db2a91421c300f80
+/2026-11-20-aiops-diagnosis-evaluation/table-of-contents:
+  en: 6cf314a069ceb451
+  zh: 9adff678e9ecab3b
+/2026-11-20-aiops-diagnosis-evaluation/declaration:
+  en: 6907136f28e48c90
+  zh: 02f8298485f3d8e7
+/2026-11-20-aiops-diagnosis-evaluation/compatibility:
+  en: a08df72a14523259
+  zh: 90352c8f1020dbac
+/2026-11-20-aiops-diagnosis-evaluation/verification:
+  en: 991101c6e1d15ccd
+  zh: 546c5282a3823d80
+/2026-11-20-aiops-diagnosis-evaluation/dev-note:
+  en: b75c8458928b72b9
+  zh: 003ba4e17b4b5269

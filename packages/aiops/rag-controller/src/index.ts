@@ -7,7 +7,7 @@
  * web front's login-local endpoint, cached in memory, and renegotiated once
  * on authentication failures.
  *
- * @module @gac2/dsh-aiops-rag-controller
+ * @module @deepseek-ai/dsh-aiops-rag-controller
  */
 
 import { homedir } from 'node:os'
@@ -19,7 +19,7 @@ import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typer
 import { z as zod } from 'zod'
 import type {
   AiopsRagBase, AiopsRagBaseCreateInput, AiopsRagBasePage, AiopsRagBaseQuery,
-  AiopsRagChunkPage, AiopsRagChunkQuery, AiopsRagChunkRow,
+  AiopsRagChunkPage, AiopsRagChunkQuery, AiopsRagChunkRow, AiopsRagConnectionTest,
   AiopsRagDocumentPage, AiopsRagDocumentQuery, AiopsRagDocumentRow,
   AiopsRagModelOption, AiopsRagSearchHit, AiopsRagSearchInput, AiopsRagSettings, AiopsRagUploadInput,
 } from './types.ts'
@@ -29,9 +29,9 @@ export type * from './types.ts'
 
 /** Deployment choices for the RAG controller. */
 export interface Config {
-  /** KBMatrix data-infra API origin, e.g. `http://192.168.32.14:6061`. */
+  /** KBMatrix data-infra API origin, e.g. `http://knowledge.example.test:6061`. */
   apiOrigin: string
-  /** KBMatrix web front origin issuing access tokens, e.g. `http://192.168.32.14:6060`. */
+  /** KBMatrix web front origin issuing access tokens, e.g. `http://knowledge.example.test:6060`. */
   authOrigin: string
   /** Platform account for login-local. */
   username: string
@@ -207,6 +207,8 @@ const API_PREFIX = '/kb-matrix/data-infra/v1'
  * and maps platform envelopes into wire rows.
  */
 export class AiopsRagController extends TypertRemoteService {
+  static readonly inject = ['tools']
+
   private readonly config: Config
   private token: string | undefined
 
@@ -246,6 +248,7 @@ export class AiopsRagController extends TypertRemoteService {
   /**
    * Create one knowledge base in the platform's `general` category.
    * @param input - name, optional description, and the embedding-model identity pair.
+   * @returns the newly created knowledge-base identifier.
    */
   @Remote('createBase')
   async createBase(input: AiopsRagBaseCreateInput): Promise<{ readonly id: string }> {
@@ -535,6 +538,36 @@ export class AiopsRagController extends TypertRemoteService {
     return next
   }
 
+  /**
+   * Verify unsaved platform settings with a fresh login and knowledge-base list.
+   * The isolated token never replaces the cached session and no settings are persisted.
+   * @param input - connection fields to override; omitted fields use the effective settings.
+   * @returns the platform label, accessible base count, and a credential-free summary.
+   */
+  @Remote('testSettings')
+  async testSettings(input: Partial<AiopsRagSettings>): Promise<AiopsRagConnectionTest> {
+    const parsed = settingsInputSchema.safeParse(input)
+    if (!parsed.success) throw invalid('input', parsed.error.issues[0]?.message ?? '设置无效')
+    const current = await this.effectiveSettings()
+    const settings: AiopsRagSettings = {
+      recallEnabled: parsed.data.recallEnabled ?? current.recallEnabled,
+      platformLabel: parsed.data.platformLabel ?? current.platformLabel,
+      apiOrigin: parsed.data.apiOrigin ?? current.apiOrigin,
+      authOrigin: parsed.data.authOrigin ?? current.authOrigin,
+      username: parsed.data.username ?? current.username,
+      password: parsed.data.password ?? current.password,
+      similarityThreshold: parsed.data.similarityThreshold ?? current.similarityThreshold,
+    }
+    const token = await this.login(settings, false)
+    const envelope = await this.callOnce('GET', `${API_PREFIX}/kb-base/list-all`, undefined, undefined, { settings, token })
+    const baseCount = ((envelope.data as PlatformBaseEntry[] | undefined) ?? []).length
+    return {
+      platformLabel: settings.platformLabel,
+      baseCount,
+      message: `连接成功：${settings.platformLabel}认证通过，可读取 ${baseCount} 个知识库`,
+    }
+  }
+
   /** Read the persisted override and merge it over the plugin Config. */
   private async effectiveSettings(): Promise<AiopsRagSettings> {
     let raw: string | undefined
@@ -622,10 +655,14 @@ export class AiopsRagController extends TypertRemoteService {
     }
   }
 
-  /** One platform call with the current token. */
-  private async callOnce(method: 'GET' | 'POST', path: string, body: unknown, timeoutMs?: number): Promise<PlatformEnvelope> {
-    const settings = await this.effectiveSettings()
-    const headers: Record<string, string> = { Authorization: `Bearer ${this.token ?? ''}` }
+  /** One platform call with the current token, or an isolated test session. */
+  private async callOnce(
+    method: 'GET' | 'POST', path: string, body: unknown, timeoutMs?: number,
+    session?: { readonly settings: AiopsRagSettings; readonly token: string },
+  ): Promise<PlatformEnvelope> {
+    const settings = session?.settings ?? await this.effectiveSettings()
+    const url = `${settings.apiOrigin.replace(/\/$/u, '')}${path}`
+    const headers: Record<string, string> = { Authorization: `Bearer ${session?.token ?? this.token ?? ''}` }
     let payload: string | FormData | undefined
     if (body instanceof FormData) {
       payload = body
@@ -635,7 +672,7 @@ export class AiopsRagController extends TypertRemoteService {
     }
     let response: Response
     try {
-      response = await fetch(`${settings.apiOrigin}${path}`, {
+      response = await fetch(url, {
         method,
         headers,
         body: payload ?? null,
@@ -645,7 +682,7 @@ export class AiopsRagController extends TypertRemoteService {
       const timeout = error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')
       throw upstream(
         timeout ? 'timeout' : 'unreachable',
-        timeout ? `知识库平台响应超时（>${(timeoutMs ?? this.config.requestTimeoutMs) / 1000}s）` : `知识库平台不可达：${error instanceof Error ? error.message : String(error)}`,
+        timeout ? `知识库平台（${url}）响应超时（>${(timeoutMs ?? this.config.requestTimeoutMs) / 1000}s）` : `知识库平台（${url}）不可达：${error instanceof Error ? error.message : String(error)}`,
       )
     }
     if (response.status === 401 || response.status === 403) throw authFailed()
@@ -653,10 +690,10 @@ export class AiopsRagController extends TypertRemoteService {
     try {
       envelope = await response.json() as PlatformEnvelope
     } catch {
-      throw upstream(String(response.status), `知识库平台返回了非 JSON 响应（HTTP ${response.status}）`)
+      throw upstream(String(response.status), `知识库平台（${url}）返回了非 JSON 响应（HTTP ${response.status}）`)
     }
     if (!response.ok) {
-      throw upstream(String(response.status), `知识库平台返回 HTTP ${response.status}：${envelope.message ?? ''}`)
+      throw upstream(String(response.status), `知识库平台（${url}）返回 HTTP ${response.status}：${envelope.message ?? ''}`)
     }
     if (envelope.code !== '200') {
       if (envelope.code === '401' || envelope.code === '403') throw authFailed()
@@ -665,25 +702,29 @@ export class AiopsRagController extends TypertRemoteService {
     return envelope
   }
 
-  /** Login through the web front and cache the access token. */
-  private async login(): Promise<void> {
-    const settings = await this.effectiveSettings()
+  /** Login through the web front; isolated tests return a token without changing the cached session. */
+  private async login(input?: AiopsRagSettings, cache = true): Promise<string> {
+    const settings = input ?? await this.effectiveSettings()
+    const url = `${settings.authOrigin.replace(/\/$/u, '')}/kb-matrix-base/v1/auth/login-local`
     let response: Response
     try {
-      response = await fetch(`${settings.authOrigin}/kb-matrix-base/v1/auth/login-local`, {
+      response = await fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json; charset=utf-8' },
         body: JSON.stringify({ username: settings.username, password: settings.password }),
         signal: AbortSignal.timeout(this.config.requestTimeoutMs),
       })
     } catch (error: unknown) {
-      throw upstream('unreachable', `知识库平台认证服务不可达：${error instanceof Error ? error.message : String(error)}`)
+      throw upstream('unreachable', `知识库平台认证接口（${url}）不可达：${error instanceof Error ? error.message : String(error)}`)
     }
-    if (!response.ok) throw authFailed()
+    if (!response.ok) {
+      throw new RemoteError('aiops-rag/auth', `知识库平台认证接口（${url}）返回 HTTP ${response.status}，请检查账号密码`, {})
+    }
     const envelope = await response.json().catch(() => undefined) as PlatformEnvelope | undefined
     const token = (envelope?.data as { readonly accessToken?: string } | undefined)?.accessToken
     if (token === undefined || token === '') throw authFailed()
-    this.token = token
+    if (cache) this.token = token
+    return token
   }
 }
 
