@@ -5,7 +5,7 @@ export const NS = 'aiops'
 
 /** Simplified Chinese dictionary (the key-set source of truth). */
 export const zh = {
-  'signInRequired': '请先完成平台对接配置，并从接入平台登录后使用智能运维控制台。',
+  'signInRequired': '请先从接入平台登录后进入智能运维控制台。',
   'platformSetup': '平台对接配置',
   'platformLogin': '前往平台登录',
   'archive.title': '评价诊断并归档',

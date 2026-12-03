@@ -35,10 +35,6 @@ export function AuthenticatedConsole(props: ComponentProps<typeof AiopsConsolePa
   }, [])
   if (!verified) return <section style={{ padding: 24 }}>
     <p role="status">{props.t?.('signInRequired') ?? '请先从接入平台登录后进入智能运维控制台。'}</p>
-    <a href="/platform-setup">{props.t?.('platformSetup') ?? '平台对接配置'}</a>
-    {(window.__DSH_PLATFORM_LINKS__ ?? []).map(platform => <p key={platform.loginUrl}>
-      <a href={new URL(platform.loginUrl).origin}>{props.t?.('platformLogin') ?? '前往平台登录'} · {platform.name}</a>
-    </p>)}
   </section>
   return <AiopsConsolePage {...props} />
 }

@@ -5,7 +5,6 @@ import type { ConfigFormSnapshot } from '@deepseek-ai/dsh-client-ui-settings/cli
 import type { OperationsPlatformsFormValue } from '../operations-platform.ts'
 import type { AccountKey } from './locales.ts'
 import { DEFAULT_OPERATIONS_PLATFORMS, operationsPlatformsFromJson, type OperationsPlatformConfig, type OperationsPlatformsConfig } from '../operations-platform.ts'
-import { operationsHealth } from './operations-platform.ts'
 import css from './OperationsPlatformSection.module.css'
 
 /** Composed settings section props. */
@@ -30,8 +29,6 @@ export function OperationsPlatformSection({ usePlatforms, savePlatforms, t }: Op
   const [draft, setDraft] = useState<OperationsPlatformsConfig>()
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState<'saved' | 'failed' | 'invalid'>()
-  const [checking, setChecking] = useState<string>()
-  const [health, setHealth] = useState<Record<string, boolean>>({})
   const value = draft ?? stored
   const writable = snapshot.writable && !busy
   const update = (id: string, patch: Partial<OperationsPlatformConfig>) => {
@@ -63,18 +60,12 @@ export function OperationsPlatformSection({ usePlatforms, savePlatforms, t }: Op
       else setNotice('failed')
     } catch { setNotice('failed') } finally { setBusy(false) }
   }
-  const check = async (platform: OperationsPlatformConfig) => {
-    setChecking(platform.id)
-    try { setHealth({ ...health, [platform.id]: await operationsHealth(platform) }) }
-    catch { setHealth({ ...health, [platform.id]: false }) }
-    finally { setChecking(undefined) }
-  }
   return <section className={css.section} aria-label={t('operationsNav')}>
     <div className={css.intro}>
       <h2 className={css.title}>{t('operationsNav')}</h2>
       <p className={css.description}>{t('operationsDescription')}</p>
     </div>
-    {value.operationsPlatforms.map((platform, index) => <div className={css.card} key={platform.id}>
+    {value.operationsPlatforms.map((platform) => <div className={css.card} key={platform.id}>
       <div className={css.cardHeader}>
         <label className={css.defaultChoice}>
           <input type="radio" name="default-platform" checked={value.defaultPlatformId === platform.id}
@@ -90,17 +81,7 @@ export function OperationsPlatformSection({ usePlatforms, savePlatforms, t }: Op
         <label className={css.field}>{t('operationsId')}<input value={platform.id} readOnly /></label>
         <label className={css.field}>{t('operationsName')}<input value={platform.name} onChange={(e) => { update(platform.id, { name: e.target.value }) }} /></label>
         <label className={css.field}>{t('operationsLoginUrl')}<input value={platform.loginUrl} placeholder="https://adapter.example/api/login" onChange={(e) => { update(platform.id, { loginUrl: e.target.value }) }} /></label>
-        <label className={css.field}>{t('operationsTicketUrl')}<input value={platform.ticketLoginUrl} placeholder="https://adapter.example/api/ticket" onChange={(e) => { update(platform.id, { ticketLoginUrl: e.target.value }) }} /></label>
-        <label className={css.field}>{t('operationsHealthUrl')}<input value={platform.healthUrl} placeholder="https://adapter.example/health" onChange={(e) => { update(platform.id, { healthUrl: e.target.value }) }} /></label>
-      </div>
-      <div className={css.healthRow}>
-        <Button variant="outline" disabled={!platform.healthUrl || checking !== undefined} onClick={() => { void check(platform) }}>
-          {checking === platform.id ? t('operationsChecking') : t('operationsCheck')}
-        </Button>
-        {health[platform.id] !== undefined && <span className={health[platform.id] ? css.success : css.error} role="status">
-          {t(health[platform.id] ? 'operationsCheckOk' : 'operationsCheckFailed')}
-        </span>}
-        <span className={css.index}>{index + 1} / {value.operationsPlatforms.length}</span>
+        <label className={css.field}>{t('operationsAuthToken')}<input type="password" value={platform.authToken ?? ''} placeholder="平台对接 Token" onChange={(e) => { update(platform.id, { authToken: e.target.value }) }} /></label>
       </div>
     </div>)}
     <div className={css.actions}>

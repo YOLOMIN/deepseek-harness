@@ -50,6 +50,8 @@ Gateway 不增加提示词前缀。运维运行时决定模型可见指令及缓
 
 identityPath 默认 /api/aiops/identity 且不能为空；所有私有请求均须通过平台回调取得有效数字 uid，不再通过特殊用户名或主体哈希分配身份。历史和归属仍属于当前实例；不同平台须使用独立的实例、配置、工作区和历史路径，并未实现单实例的多平台动态路由。现有部署保留原 MCP 名称以兼容工具引用；工作区标题跟随匹配的平台配置更新，不改变历史归属位置。
 
+`identityMode` 决定主体校验方式：默认 `endpoint` 使用上述平台身份回调；`mcp` 用于只提供 `/mcp` 与 `/api/aiops/health` 的平台。该模式下，Gateway 先用 `userSubjectKey`（平台 `mcp_user_subject_key`）解密密封主体得到登录名，再以平台服务凭据和同一主体向 `platformMcpPath`（默认 `/mcp`）发起 JSON-RPC `initialize`，确认账户当前有效。登录名到 uid 的映射持久化在 `historyPath` 同目录的 `external-user-ids.json`，主体轮换不影响历史与归属。平台不提供角色查询，`role` 固定为 0；`manageConsole` 不再由平台下发，改为 `consoleAdminUsers` 中列出的登录名获得控制台管理权限。
+
 
 仅在平台身份校验成功后的首次交互创建或复用工作区。工作区名称取自“平台对接”持久化配置中登录地址来源与当前实例 platformOrigin 一致的条目；后续有效交互同步名称变更，保留原历史位置。配置来源缺失或冲突时拒绝交互，不静默归入其他平台。DSH 浏览器会话只允许选择运维智能体注册表中的预设，并继续执行用户委托的 MCP 和工具权限限制。
 

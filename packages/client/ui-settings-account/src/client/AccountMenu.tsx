@@ -170,8 +170,6 @@ export function AccountMenu({
         {wide && <span className={css.label}>{platformAccount?.name ?? (signedIn ? label : t('more'))}</span>}
       </button>}
       items={[
-        ...(window.__DSH_PUBLIC_SHELL__ ? [{ id: 'platform-setup', label: t('operationsNav'),
-          icon: <IconSettingsOutlineMedium size={16} /> }] : []),
         { id: 'settings', label: t('settings'), icon: <IconSettingsOutlineMedium size={16} />,
           ...(settingsShortcut === undefined ? {} : { shortcut: settingsShortcut }) },
         { id: 'contact', label: t('contactUs'), icon: <IconPaperPlaneOutlineMedium size={16} /> },
@@ -187,8 +185,7 @@ export function AccountMenu({
       ]}
       onClose={() => { setOpen(false) }}
       onSelect={(id) => {
-        if (id === 'platform-setup') { window.location.assign('/platform-setup') }
-        else if (id === 'settings') { setOpen(false); trigger.current?.focus(); openSettings() }
+        if (id === 'settings') { setOpen(false); trigger.current?.focus(); openSettings() }
         else if (id === 'contact') { setOpen(false); contactUs() }
         else if (id === 'platform-signin') openPlatformLogin()
         else if (id === 'platform-signout') {

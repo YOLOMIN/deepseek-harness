@@ -9,8 +9,8 @@
   en: 380b29c65de54c95
   zh: 034a3be246205fdd
 /deepseek-ai-dsh-gateway/summary:
-  en: a005084b951c8725
-  zh: 150613a1d0d6ef22
+  en: 391764d10ec81046
+  zh: 7064de6546676ecf
 /deepseek-ai-dsh-gateway/use-this-package:
   en: 5d2e2231aa4dcd8e
   zh: 3e41ce056eaa8a74
@@ -27,5 +27,11 @@
   en: 6954b98c9696a0e6
   zh: 6b6f0a034b7d0f2e
 /deepseek-ai-dsh-gateway/platform-configuration:
-  en: 27fc3a2fb6b43d76
-  zh: ed0e4cee330e9ee9
+  en: 8f0e444f554973bb
+  zh: 4a421dcbb8cc4cab
+/deepseek-ai-dsh-gateway/coding-conventions:
+  en: 0af2783cfe32a58c
+  zh: 902fccb38c5040d1
+/deepseek-ai-dsh-gateway/ownership-and-setup:
+  en: 4cbd8aaeead964ee
+  zh: f7a4cbf9d3fa48bc

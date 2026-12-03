@@ -25,6 +25,7 @@ import type {} from '@deepseek-ai/dsh-aiops-mcp-controller';
 import { readLegacyHistory } from './legacy-history.ts';
 import type { SseEvent } from './session-adapter/sse-event.ts';
 import { authorizeGatewayRequest, externalUserFromBody } from './gateway-auth.ts';
+import { ExternalUserIds, hasValidSubjectKey, resolveExternalIdentity } from './external-identity.ts';
 import { UserSessionLifecycle } from './user-session-lifecycle.ts';
 
 export { parseExecActions, shouldPushSolution } from './solutions.ts';
@@ -33,6 +34,14 @@ export { parseExecActions, shouldPushSolution } from './solutions.ts';
 export interface Config {
   workspaceName: string
   identityPath: string
+  /** Subject validation strategy: platform identity endpoint or platform MCP probe. */
+  identityMode: 'endpoint' | 'mcp'
+  /** Platform MCP endpoint path used to validate subjects in mcp mode. */
+  platformMcpPath: string
+  /** Platform subject sealing key (64 hexadecimal characters), required in mcp mode. */
+  userSubjectKey: string
+  /** Platform login names granted DSH console management in mcp mode. */
+  consoleAdminUsers: string[]
   browserTarget: string
   /** Base origin of the integrated platform, used by the health probe. Required per deployment. */
   platformOrigin: string
@@ -64,6 +73,10 @@ export const Config = z.object(
   {
     workspaceName: z.string().min(1).default('平台运维'),
     identityPath: z.string().min(1).default('/api/aiops/identity'),
+    identityMode: z.union(['endpoint', 'mcp']).default('endpoint'),
+    platformMcpPath: z.string().min(1).default('/mcp'),
+    userSubjectKey: z.string().default(''),
+    consoleAdminUsers: z.array(z.string().min(1)).default([]),
     browserTarget: z.string().default(''),
     platformOrigin: z.string().pattern(/^https?:\/\/[^\s]+$/u),
     healthPath: z.string().min(1).default('/api/aiops/health'),
@@ -165,6 +178,12 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     peer?: PeerScope
   }
   const externalUsers = new Map<string, UserPool>();
+  if (config.identityMode === 'mcp' && !hasValidSubjectKey(config.userSubjectKey)) {
+    throw new Error('identityMode=mcp 需要配置 64 位十六进制 userSubjectKey（平台 mcp_user_subject_key）');
+  }
+  const externalUserIds = await ExternalUserIds.open(
+    join(dirname(resolve(config.historyPath)), 'external-user-ids.json'),
+  );
   const lifecycle = new UserSessionLifecycle(
     config.gatewayUserIdleTimeoutMs,
     function evictIdleUser(subject) {
@@ -192,6 +211,10 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   async function identity(
     subject: string,
   ): Promise<{ uid: number; username: string; role: number; manageConsole: boolean }> {
+    console.error("[gateway-identity] mode=", config.identityMode, "keyLen=", config.userSubjectKey?.length);
+    if (config.identityMode === 'mcp') {
+      return resolveExternalIdentity(config, subject, externalUserIds);
+    }
     if (config.identityPath === '') {
       throw new Error('Platform identity endpoint is not configured');
     }
@@ -881,6 +904,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
             }
 
             async function invoke(): Promise<void> {
+              console.error("[gateway-invoke]", route.path, req.method);
               if (route.path === '/health') {
                 await route.handler(req, res);
                 return;
@@ -912,8 +936,9 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
                   return;
                 }
                 user = await authorizeExternalUser(subject);
-              } catch {
-                json(res, 400, { status: -1, msg: '缺少或非法 user' });
+              } catch (error) {
+                console.error("[gateway-chat] failed:", error);
+                json(res, 400, { status: -1, msg: "缺少或非法 user" });
                 return;
               }
               if (user.peer === undefined) {

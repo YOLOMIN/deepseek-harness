@@ -23,6 +23,9 @@
             historyPath: !!js process.env.DSH_HOME + "/gateway/history.json"
             acpPatchPath: !!js process.env.DSH_CONFIG_DIR + "/aiops-headless.patch.yml"
             identityPath: /api/aiops/identity
+            identityMode: !!js process.env.DSH_IDENTITY_MODE || "mcp"
+            userSubjectKey: !!js process.env.DSH_USER_SUBJECT_KEY || ""
+            consoleAdminUsers: !!js (process.env.DSH_CONSOLE_ADMIN_USERS || "sysadm").split(",").map(value => value.trim()).filter(Boolean)
             browserTarget: !!js process.env.DSH_CONSOLE_ORIGIN || ""
             permission: ask
             sandboxMode: read-only

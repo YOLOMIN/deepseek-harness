@@ -13,6 +13,8 @@ export interface OperationsPlatformConfig {
   ticketLoginUrl: string
   /** Optional adapter health endpoint. */
   healthUrl: string
+  /** Bearer token used by DSH to call this platform. */
+  authToken?: string
 }
 
 /** Operations platform list and the provider selected for new login and ticket flows. */
@@ -32,7 +34,7 @@ export interface OperationsPlatformsFormValue {
 }
 
 const platformOrigin = typeof window === 'undefined'
-  ? 'http://localhost:9091'
+  ? (process.env.DSH_PLATFORM_ORIGIN ?? 'http://localhost:9091')
   : `${window.location.protocol}//${window.location.hostname}:9091`
 
 const currentPlatform: OperationsPlatformConfig = {
@@ -41,6 +43,7 @@ const currentPlatform: OperationsPlatformConfig = {
   loginUrl: `${platformOrigin}/api/aiops/login`,
   ticketLoginUrl: `${platformOrigin}/api/aiops/ticket-login`,
   healthUrl: `${platformOrigin}/api/aiops/health`,
+  authToken: '',
 }
 
 /** Default adapter preserved for existing Platform deployments. */
