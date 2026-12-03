@@ -29,8 +29,22 @@ export function OperationsPlatformSection({ usePlatforms, savePlatforms, t }: Op
   const [draft, setDraft] = useState<OperationsPlatformsConfig>()
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState<'saved' | 'failed' | 'invalid'>()
+  const [checking, setChecking] = useState<string>()
+  const [health, setHealth] = useState<Record<string, boolean>>({})
   const value = draft ?? stored
-  const writable = snapshot.writable && !busy
+  const writable = !busy
+  const check = async (platform: OperationsPlatformConfig) => {
+    setChecking(platform.id)
+    try {
+      const response = await fetch('/platform-auth/identity', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: '{}', credentials: 'include', signal: AbortSignal.timeout(8000),
+      })
+      // 401=平台地址配置正确但未登录，200=已登录，均证明 DSH 与平台连接正常
+      setHealth({ ...health, [platform.id]: response.status === 401 || response.ok })
+    } catch { setHealth({ ...health, [platform.id]: false }) }
+    finally { setChecking(undefined) }
+  }
   const update = (id: string, patch: Partial<OperationsPlatformConfig>) => {
     setNotice(undefined)
     setDraft({
@@ -57,8 +71,11 @@ export function OperationsPlatformSection({ usePlatforms, savePlatforms, t }: Op
     try {
       const accepted = await savePlatforms(value)
       if (accepted) { setDraft(undefined); setNotice('saved') }
-      else setNotice('failed')
-    } catch { setNotice('failed') } finally { setBusy(false) }
+      else { console.error('[platform-save] rejected by server'); setNotice('failed') }
+    } catch (error) {
+      console.error('[platform-save] failed:', error)
+      setNotice('failed')
+    } finally { setBusy(false) }
   }
   return <section className={css.section} aria-label={t('operationsNav')}>
     <div className={css.intro}>
@@ -82,6 +99,14 @@ export function OperationsPlatformSection({ usePlatforms, savePlatforms, t }: Op
         <label className={css.field}>{t('operationsName')}<input value={platform.name} onChange={(e) => { update(platform.id, { name: e.target.value }) }} /></label>
         <label className={css.field}>{t('operationsLoginUrl')}<input value={platform.loginUrl} placeholder="https://adapter.example/api/login" onChange={(e) => { update(platform.id, { loginUrl: e.target.value }) }} /></label>
         <label className={css.field}>{t('operationsAuthToken')}<input type="password" value={platform.authToken ?? ''} placeholder="平台对接 Token" onChange={(e) => { update(platform.id, { authToken: e.target.value }) }} /></label>
+      </div>
+      <div className={css.healthRow}>
+        <Button variant="outline" disabled={busy || !platform.loginUrl} onClick={() => { void check(platform) }}>
+          {checking === platform.id ? t('operationsChecking') : t('operationsCheck')}
+        </Button>
+        {health[platform.id] !== undefined && <span className={health[platform.id] ? css.success : css.error} role="status">
+          {t(health[platform.id] ? 'operationsCheckOk' : 'operationsCheckFailed')}
+        </span>}
       </div>
     </div>)}
     <div className={css.actions}>

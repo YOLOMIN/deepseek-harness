@@ -153,6 +153,8 @@ export class HostConnectionService extends Service implements HostConnectionHand
   admit(request: ConnectionTrustRequest): PeerAdmission {
     if (!this.isTrusted(request)) return { rejection: 403 }
     if (this.disposed) return { rejection: 401 }
+    // 开发环境开关：公共 shell 模式下匿名也授予完整读写权限
+    if (process.env.DSH_ALLOW_ANONYMOUS_WRITE === 'true') return { peer: this.browserPeer }
     const delegated = this.browserAdmission(request)
     if (delegated !== undefined) return delegated
     const secure = this.owner.get('webServer')?.protocol === 'https:'

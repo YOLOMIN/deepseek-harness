@@ -40,7 +40,7 @@ const platformOrigin = typeof window === 'undefined'
 const currentPlatform: OperationsPlatformConfig = {
   id: 'scmms',
   name: '基础运维平台',
-  loginUrl: `${platformOrigin}/api/aiops/login`,
+  loginUrl: platformOrigin,
   ticketLoginUrl: `${platformOrigin}/api/aiops/ticket-login`,
   healthUrl: `${platformOrigin}/api/aiops/health`,
   authToken: '',

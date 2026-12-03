@@ -45,7 +45,10 @@ async function readReply(response: Response): Promise<OperationsReply> {
  * @returns parsed adapter result without the password.
  */
 export async function operationsLogin(platform: OperationsPlatformConfig, username: string, password: string): Promise<OperationsReply> {
-  const response = await fetch(platform.loginUrl, {
+  const loginUrl = platform.loginUrl.includes('/api/aiops/login')
+    ? platform.loginUrl
+    : `${platform.loginUrl.replace(/\/$/, '')}/api/aiops/login`
+  const response = await fetch(loginUrl, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ username, password }),
   })
