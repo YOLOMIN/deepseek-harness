@@ -34,6 +34,10 @@ export function OperationsPlatformSection({ usePlatforms, savePlatforms, t }: Op
   const value = draft ?? stored
   const writable = !busy
   const check = async (platform: OperationsPlatformConfig) => {
+    if (!platform.loginUrl || !platform.authToken) {
+      setHealth({ ...health, [platform.id]: false })
+      return
+    }
     setChecking(platform.id)
     try {
       const response = await fetch('/platform-auth/identity', {
@@ -101,7 +105,7 @@ export function OperationsPlatformSection({ usePlatforms, savePlatforms, t }: Op
         <label className={css.field}>{t('operationsAuthToken')}<input type="password" value={platform.authToken ?? ''} placeholder="平台对接 Token" onChange={(e) => { update(platform.id, { authToken: e.target.value }) }} /></label>
       </div>
       <div className={css.healthRow}>
-        <Button variant="outline" disabled={busy || !platform.loginUrl} onClick={() => { void check(platform) }}>
+        <Button variant="outline" disabled={busy || !platform.loginUrl || !platform.authToken} onClick={() => { void check(platform) }}>
           {checking === platform.id ? t('operationsChecking') : t('operationsCheck')}
         </Button>
         {health[platform.id] !== undefined && <span className={health[platform.id] ? css.success : css.error} role="status">
