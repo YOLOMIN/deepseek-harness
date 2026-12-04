@@ -16,11 +16,13 @@ export interface IntegratedPlatform {
  * @returns matching platform; rejects missing or ambiguous configuration.
  */
 export function resolveIntegratedPlatform(value: string, origin: string): IntegratedPlatform {
+  console.error('[platform-match] input value=', typeof value, String(value).slice(0, 200), 'origin=', origin);
   const parsed: unknown = JSON.parse(value);
   if (!Array.isArray(parsed)) {
     throw new Error('Platform integration list must be an array');
   }
   const expected = new URL(origin).origin;
+  console.error('[platform-match] origin=', origin, 'json=', value.slice(0, 300));
   const matches: IntegratedPlatform[] = [];
   for (const item of parsed) {
     if (typeof item !== 'object' || item === null) {
@@ -39,7 +41,7 @@ export function resolveIntegratedPlatform(value: string, origin: string): Integr
     }
   }
   if (matches.length !== 1 || matches[0] === undefined) {
-    throw new Error('Gateway upstream must match exactly one configured platform');
+    throw new Error(`Gateway upstream must match exactly one configured platform: origin=${origin}, input=${String(value).slice(0, 200)}, matches=${matches.length}`);
   }
   return matches[0];
 }

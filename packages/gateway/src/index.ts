@@ -666,22 +666,6 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     }
   }
 
-  // The retired ACP endpoint rejects approval replies from older clients.
-  async function permissionAnswer(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    const payload = await requestBody(req);
-    const requestId = typeof payload.requestId === 'string' ? payload.requestId : '';
-    if (requestId === '') {
-      throw new Error('缺少 requestId');
-    }
-    json(
-      res,
-      409,
-      {
-        status: -1,
-        msg: 'ACP permission requests are retired; use the session or platform approval interface.',
-      },
-    );
-  }
 
   async function cancel(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const payload = await requestBody(req);
@@ -752,7 +736,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     }
     if (nativeOwners.owns(SessionId(sessionId), current().uid)) {
       if (req.method === 'DELETE') {
-        json(res, 409, { status: -1, msg: '原生会话删除尚未开放' });
+        json(res, 405, { status: -1, msg: 'Method Not Allowed' });
         return;
       }
       json(
@@ -787,21 +771,6 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     );
   }
 
-  async function mode(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    if (req.method !== 'GET') {
-      const payload = await requestBody(req);
-      if (payload.sandboxMode !== config.sandboxMode) {
-        json(res, 409, { status: -1, msg: '原生诊断使用服务端固定执行策略，不支持切换沙箱档位' });
-        return;
-      }
-    }
-    json(res, 200, {
-      status: 0, msg: '', data: {
-        sandboxMode: config.sandboxMode, mode: config.sandboxMode,
-        mutable: false, supportedModes: [config.sandboxMode],
-      },
-    });
-  }
 
   // 方案审批代理：面板在会话内直接批准/驳回/读执行结果，Gateway附带 Bearer 口令转发平台
   //（浏览器不持有平台对接口令，统一由Gateway代理，不下跳新窗口）
@@ -881,12 +850,10 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       },
     },
     { path: '/api/aiops/chat', handler: chat },
-    { path: '/api/aiops/permission', handler: permissionAnswer },
     { path: '/api/aiops/cancel', handler: cancel },
     { path: '/api/aiops/sessions', handler: sessions },
     { path: '/api/aiops/overview', handler: overview },
     { path: '/api/aiops/session', handler: session },
-    { path: '/api/aiops/mode', handler: mode },
     { path: '/api/aiops/solutions', kind: 'prefix', handler: solutionProxy },
   ];
   for (const route of routes) {
@@ -932,13 +899,14 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
                   subject = externalUserFromBody({ user: req.headers['x-scmms-user'] });
                 }
                 if (subject === undefined) {
-                  json(res, 400, { status: -1, msg: '缺少或非法 user' });
+                  const debugPayload = payload === undefined ? 'undefined' : JSON.stringify(payload).slice(0, 200);
+                  json(res, 400, { status: -1, msg: `缺少或非法 user: payload=${debugPayload}` });
                   return;
                 }
                 user = await authorizeExternalUser(subject);
               } catch (error) {
-                console.error("[gateway-chat] failed:", error);
-                json(res, 400, { status: -1, msg: "缺少或非法 user" });
+                const detail = error instanceof Error ? error.message : String(error);
+                json(res, 400, { status: -1, msg: `缺少或非法 user: ${detail}` });
                 return;
               }
               if (user.peer === undefined) {
