@@ -17,7 +17,11 @@ it('lists current gateway routes with service authentication and no legacy entry
   expect(entries.find(e=>e.path==='/api/aiops/browser-session')).toBeTruthy()
   expect(entries.find(e=>e.path==='/platform-entry')).toBeTruthy()
   expect(entries.find(e=>e.path==='/console')).toBeUndefined()
-  expect(entries.find(e=>e.method==='DELETE')?.notes).toContain('409')
+  expect(entries.find(e=>e.path==='/api/auth/local-login')?.group).toBe('local')
+  expect(entries.find(e=>e.path==='/api/auth/local-identity')?.example).toContain('DSH_WEB_ORIGIN')
+  expect(entries.find(e=>e.path==='/api/auth/local-logout')).toBeTruthy()
+  expect(entries.find(e=>e.path==='/api/platform-proxy/health')?.auth).toContain('dsh-auth-')
+  expect(entries.some(e=>e.method==='DELETE')).toBe(false)
   expect(entries.every(e=>!e.example.includes('192.168.'))).toBe(true)
 })
 it('shows the catalog without an identity check and supports search and refresh',async()=>{

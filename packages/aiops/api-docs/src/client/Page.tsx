@@ -15,7 +15,11 @@ export function Page({ readCatalog,t }:Props) {
     <header><h1>{t('title')}</h1><p>{t('intro')}</p><strong>{t('count')}: {entries.length}</strong></header>
     <div className={css.toolbar}><input aria-label={t('search')} placeholder={t('search')} value={query} onChange={(e)=>{ setQuery(e.target.value) }}/><button onClick={()=>{ setEntries(readCatalog()) }}>{t('refresh')}</button></div>
     <div className={css.grid}><nav aria-label={t('panel')} className={css.list}>
-      {(['gateway'] as const).map(group=><div key={group}><h2>{t(group)}</h2>{filtered.map(e=><button key={e.id} aria-pressed={e.id===active?.id} onClick={()=>{ setSelected(e.id) }}><b>{e.method}</b> <code>{e.path}</code><span>{e.purpose}</span></button>)}</div>)}
+      {(['gateway','local'] as const).map(group=>{
+        const grouped=filtered.filter(e=>e.group===group)
+        if (grouped.length===0) return null
+        return <div key={group}><h2>{t(group)}</h2>{grouped.map(e=><button key={e.id} aria-pressed={e.id===active?.id} onClick={()=>{ setSelected(e.id) }}><b>{e.method}</b> <code>{e.path}</code><span>{e.purpose}</span></button>)}</div>
+      })}
     </nav><article className={css.detail}>{active?<>
       <h2>{active.purpose}</h2><p><b>{active.method}</b> <code>{active.path}</code></p>
       <h3>{t('auth')}</h3><p>{active.auth}</p><h3>{t('parameters')}</h3><pre>{JSON.stringify(active.parameters,null,2)}</pre>

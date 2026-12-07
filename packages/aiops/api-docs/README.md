@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Use this package
 
-Mount the plugin through `aiops.patch.yml`. The More menu and public `/api-docs` page share the project Gateway catalog, including authentication, parameters, response descriptions and placeholder examples. Native DSH Remote methods are not enumerated. `/api-docs/catalog` is public and does not invoke business operations or grant permissions. The public page follows the DSH neutral theme and supports narrow screens and keyboard focus.
+Mount the plugin through `aiops.patch.yml`. The More menu and public `/api-docs` page share the project HTTP catalog, divided into platform integration and local-account/platform-configuration sections. Entries include authentication, parameters, response descriptions and placeholder examples. Native DSH Remote methods are not enumerated. `/api-docs/catalog` is public and does not invoke business operations or grant permissions. The public page follows the DSH neutral theme and supports narrow screens and keyboard focus.
 
 ## Model Experience
 
