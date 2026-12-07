@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 使用此包
 
-通过 `aiops.patch.yml` 挂载。“更多”菜单和公开 `/api-docs` 页面共用本项目 HTTP 接口目录，分为“平台对接”与“本地账户与平台配置”，包含认证、参数、响应说明和占位符示例，不展开 DSH 原生 Remote 方法。`/api-docs/catalog` 无需登录，不调用业务接口或授予权限。公开页面沿用 DSH 中性色风格，支持窄屏和键盘焦点。
+通过 `aiops.patch.yml` 挂载。“更多”菜单和公开 `/api-docs` 页面只列集中运维平台与 DSH 之间的对接接口，不包含本地账户管理、文档自描述或 DSH 原生 Remote 方法。示例从当前运行环境读取 Web 与 Gateway 地址，凭据使用占位符。`/api-docs/catalog` 无需登录，不调用业务接口或授予权限。公开页面沿用 DSH 中性色风格，支持窄屏和键盘焦点。
 
 ## 模型体验
 

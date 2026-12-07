@@ -1,12 +1,14 @@
 import { createServer } from 'node:http'
-import { afterEach, expect, it } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { apply } from '../src/index.ts'
 
 const cleanup: Array<() => Promise<unknown>> = []
-afterEach(async () => { while (cleanup.length) await cleanup.pop()!() })
+afterEach(async () => { vi.unstubAllEnvs(); while (cleanup.length) await cleanup.pop()!() })
 
 it('serves anonymous documentation and current descriptors without granting business access', async () => {
+  vi.stubEnv('DSH_GATEWAY_PUBLIC_ORIGIN', 'http://127.0.0.1:3081')
+  vi.stubEnv('DSH_CONSOLE_ORIGIN', '')
   const ctx = new Context()
   const routes = new Map<string, { handler: import('node:http').RequestListener }>()
   ctx.provide('webServer', { register: (route: { path: string; handler: import('node:http').RequestListener }) => {
@@ -33,8 +35,10 @@ it('serves anonymous documentation and current descriptors without granting busi
   expect((await fetch(`${origin}/api-docs`)).status).toBe(200)
   expect((await fetch(`${origin}/api-docs`, { method: 'POST' })).status).toBe(405)
   expect((await fetch(`${origin}/`)).status).toBe(401)
-  const read = async () => (await (await fetch(`${origin}/api-docs/catalog`)).json()) as { entries: Array<{ path: string }> }
-  expect((await read()).entries).toHaveLength(20)
+  const read = async () => (await (await fetch(`${origin}/api-docs/catalog`)).json()) as { entries: Array<{ path: string; example: string }> }
+  expect((await read()).entries).toHaveLength(11)
+  expect((await read()).entries.find(entry => entry.path === '/health')?.example).toContain('http://127.0.0.1:3081')
+  expect((await read()).entries.find(entry => entry.path === '/platform-entry')?.example).toContain(origin)
   descriptors = [{ namespace: 'demo', method: 'list', description: 'Live descriptor', parameters: [], result: { mode: 'src' } }] as never
   expect((await read()).entries.some(entry => entry.path === '/api/demo/list')).toBe(false)
   expect((await read()).entries.every(entry => !entry.path.startsWith('/api/session/'))).toBe(true)
