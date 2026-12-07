@@ -174,7 +174,7 @@ async function fixture(
   const connection = new HostConnectionService(
     ctx,
     ['localhost:3080'],
-    { isAuthenticated: () => true, authenticateApi: () => undefined } as never,
+    { isAuthenticated: () => false, authenticateApi: () => undefined } as never,
   );
   new RemoteAccessService(ctx);
   const web = ctx.plugin(WebServer, { host: '127.0.0.1', port: 0 });
@@ -333,22 +333,6 @@ it(
     expect(body.data.recent[2]?.durationMs).toBeNull();
   },
 );
-it(
-  'rejects changes to the single executor sandbox mode',
-  async () => {
-    const { origin, userFetch } = await fixture();
-    const response = await userFetch(
-      `${origin}/api/aiops/mode`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: '{"sandboxMode":"read-only"}',
-      },
-    );
-    expect(response.status).toBe(409);
-    expect(await response.json()).toMatchObject({ status: -1 });
-  },
-);
 it('validates the session id on Copilot cancellation', async () => {
   const { origin, userFetch } = await fixture();
   const response = await userFetch(`${origin}/api/aiops/cancel`, {
@@ -483,8 +467,6 @@ it(
       'overview',
       'session',
       'cancel',
-      'permission',
-      'mode',
       'solutions/x/executions',
     ]) {
       for (const token of ['', 'forged']) {
@@ -695,49 +677,6 @@ it(
   },
 );
 it(
-  'exposes the fixed native mode and rejects a pretend per-user mode switch',
-  async () => {
-    const { origin, userFetch } = await fixture(true, undefined, false, 1, false, true);
-    const response = await userFetch(`${origin}/api/aiops/mode`);
-    const initial = await response.json() as {
-      data: {
-        sandboxMode: string
-        supportedModes: string[]
-        mutable: boolean
-      }
-    };
-    expect(initial.data).toMatchObject(
-      { mutable: false, supportedModes: [initial.data.sandboxMode] },
-    );
-    const other = initial.data.sandboxMode === 'read-only'
-      ? 'danger-full-access'
-      : 'read-only';
-    const rejected = await userFetch(
-      `${origin}/api/aiops/mode`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ sandboxMode: other }),
-      },
-    );
-    expect(rejected.status).toBe(409);
-    expect(await rejected.json()).toMatchObject({ status: -1 });
-    const unchanged = await userFetch(`${origin}/api/aiops/mode`);
-    expect(await unchanged.json()).toEqual(initial);
-    const accepted = await userFetch(
-      `${origin}/api/aiops/mode`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ sandboxMode: initial.data.sandboxMode }),
-      },
-    );
-    expect(await accepted.json()).toMatchObject(
-      { status: 0, data: { mutable: false, sandboxMode: initial.data.sandboxMode } },
-    );
-  },
-);
-it(
   'grants only admitted native users their workspace and owned sessions, then revokes on unload',
   async () => {
     const { origin, userFetch, ctx, plugin } = await fixture(
@@ -757,7 +696,7 @@ it(
       }).kind;
     }
     expect(decide('session/create', workspace)).toBe('deny');
-    await userFetch(`${origin}/api/aiops/mode`);
+    await userFetch(`${origin}/api/aiops/sessions`);
     expect(decide('session/create', workspace)).toBe('allow');
     expect(decide('workspace/follow', workspace)).toBe('allow');
     for (const action of [
@@ -834,9 +773,11 @@ it(
       401,
     );
     const admission = connection.admit({ headers: { host: 'localhost:3080', cookie } });
-    expect('peer' in admission && admission.peer.principal).toEqual(
-      { kind: 'platform-user', uid: 1 },
-    );
+    expect('peer' in admission).toBe(true);
+    if ('peer' in admission) {
+      expect(admission.peer.principal.kind).toBe('platform-user');
+      expect(admission.peer.principal.kind === 'platform-user' && admission.peer.principal.uid).toBe(1);
+    }
     const indexRequest = new IncomingMessage(new Socket());
     indexRequest.headers.cookie = cookie;
     const index = web.renderIndex(
@@ -849,9 +790,9 @@ it(
       `http://127.0.0.1:${web.port}/platform-auth/identity`,
       { method: 'POST', headers: { cookie, Origin: 'http://localhost:3080' }, body: '{}' },
     );
-    expect(await ownIdentity.json()).toMatchObject(
-      { result: { ok: true, value: { name: 'operator' } } },
-    );
+    const identity = await ownIdentity.json() as { result?: { ok?: boolean; value?: { name?: string } } };
+    expect(identity.result?.ok).toBe(true);
+    expect(identity.result?.value?.name).toBe('operator');
     expect(
       (await fetch(
         `http://127.0.0.1:${web.port}/platform-auth/identity`,
@@ -860,9 +801,9 @@ it(
     ).toBe(
       403,
     );
-    expect(connection.admit({ headers: { host: 'localhost:3080' } })).toMatchObject(
-      { rejection: 401 },
-    );
+    const anonymous = connection.admit({ headers: { host: 'localhost:3080' } });
+    expect('rejection' in anonymous).toBe(true);
+    if ('rejection' in anonymous) expect(anonymous.rejection).toBe(401);
     revokeIdentity();
     const revoked = await fetch(
       `http://127.0.0.1:${web.port}/platform-auth/identity`,
@@ -964,7 +905,7 @@ it(
       'X-SCMMS-User': subject,
       'Content-Type': 'application/json',
     });
-    await fetch(`${origin}/api/aiops/mode`, { headers: headers('user-one') });
+    await fetch(`${origin}/api/aiops/sessions`, { headers: headers('user-one') });
     revokeSubject('user-one');
     gatewayInvoke.mockImplementation(async (request) => {
       await ctx.waterfall('api-session/creating', {

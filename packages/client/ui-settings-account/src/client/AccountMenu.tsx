@@ -6,7 +6,7 @@ import {
 import type { InjectFace, PropsLocale, PropsRuntime, PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots'
 import { DEFAULT_OPERATIONS_PLATFORMS, operationsPlatformsFromJson } from '../operations-platform.ts'
 import type { AccountSectionInjected } from './AccountSection.tsx'
-import { operationsLogin, platformBrowserAccount, type OperationsAccount } from './operations-platform.ts'
+import { platformBrowserAccount, type OperationsAccount } from './operations-platform.ts'
 import { SignOutDialog } from './SignOutDialog.tsx'
 import { SignInDialog } from './SignInDialog.tsx'
 import { LogoutIcon } from './LogoutIcon.tsx'
@@ -121,32 +121,31 @@ export function AccountMenu({
   const beginSignIn = (): void => { setOpen(false); void start().catch(() => undefined) }
   const openPlatformLogin = (): void => {
     setOpen(false)
-    if (window.__DSH_PUBLIC_SHELL__) {
-      const platform = window.__DSH_PLATFORM_LINKS__?.[0]
-      window.location.assign(platform === undefined ? '/platform-setup' : new URL(platform.loginUrl).origin)
-      return
-    }
+    // DSH 本地账户登录：始终使用本地登录表单，不再跳转集中运维平台
     setPfProviderId(defaultProvider?.id ?? DEFAULT_PLATFORMS.defaultPlatformId)
     setPfErr('')
     setPfLoginOpen(true)
   }
   const doPlatformLogin = async () => {
     if (!pfName || !pfPassword) { setPfErr(t('platformCredentialsRequired')); return }
-    if (!provider) { setPfErr(t('platformUnavailable')); return }
     setPfBusy(true); setPfErr('')
     try {
-      const reply = await operationsLogin(provider, pfName, pfPassword)
-      if (reply.status === 0 && reply.role !== undefined) {
-        const verified = await platformBrowserAccount('identity')
-        if (verified === null || verified.name !== pfName) {
-          setPfErr(t('platformLoginFailed'))
-          return
-        }
-        setPlatformAccount(verified)
-        writePlatformAccount(verified)
+      // DSH 本地账户登录：使用 DSH 自身账户体系，不再依赖平台账户
+      const response = await fetch('/api/auth/local-login', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: pfName, password: pfPassword }),
+        credentials: 'include',
+      })
+      const reply = await response.json() as { status?: number, msg?: string, data?: { username?: string, role?: string } }
+      if (response.ok && reply.status === 0 && typeof reply.data?.username === 'string'
+        && (reply.data.role === 'admin' || reply.data.role === 'user')) {
+        const account = { name: reply.data.username, role: reply.data.role === 'admin' ? 1 : 0, providerId: 'dsh-local' }
+        setPlatformAccount(account)
+        writePlatformAccount(account)
         setPfLoginOpen(false); setPfPassword('')
+        window.location.reload()
       } else {
-        setPfErr(reply.msg || t('platformLoginFailed'))
+        setPfErr(reply.msg ?? t('platformLoginFailed'))
       }
     } catch { setPfErr(t('platformUnavailable')) } finally { setPfBusy(false) }
   }

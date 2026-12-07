@@ -40,12 +40,15 @@ export function OperationsPlatformSection({ usePlatforms, savePlatforms, t }: Op
     }
     setChecking(platform.id)
     try {
-      const response = await fetch('/platform-auth/identity', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: '{}', credentials: 'include', signal: AbortSignal.timeout(8000),
+      // 通过 DSH 代理调平台健康检查，验证平台地址真实可达
+      const origin = new URL(platform.loginUrl).origin
+      const response = await fetch('/api/platform-proxy/health', {
+        method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ origin, token: platform.authToken }),
+        signal: AbortSignal.timeout(10000),
       })
-      // 401=平台地址配置正确但未登录，200=已登录，均证明 DSH 与平台连接正常
-      setHealth({ ...health, [platform.id]: response.status === 401 || response.ok })
+      const result = await response.json().catch(() => undefined) as { status?: number } | undefined
+      setHealth({ ...health, [platform.id]: response.ok && result?.status === 0 })
     } catch { setHealth({ ...health, [platform.id]: false }) }
     finally { setChecking(undefined) }
   }
@@ -74,10 +77,9 @@ export function OperationsPlatformSection({ usePlatforms, savePlatforms, t }: Op
     setNotice(undefined)
     try {
       const accepted = await savePlatforms(value)
-      if (accepted) { setDraft(undefined); setNotice('saved') }
-      else { console.error('[platform-save] rejected by server'); setNotice('failed') }
-    } catch (error) {
-      console.error('[platform-save] failed:', error)
+      if (accepted) { setNotice('saved') }
+      else { setNotice('failed') }
+    } catch {
       setNotice('failed')
     } finally { setBusy(false) }
   }

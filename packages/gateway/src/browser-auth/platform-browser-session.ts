@@ -58,6 +58,7 @@ export class BrowserIntegration {
         if (entry !== undefined) {
           return { peer: entry.peer };
         }
+        if (ctx.connection.isOwnerAuthenticated(request)) return undefined;
         if (typeof authorization === 'string' && !mode) {
           return undefined;
         }
@@ -99,11 +100,14 @@ export class BrowserIntegration {
           (table, request) => {
             const entry = this.find(request.headers.cookie);
             if (entry === undefined) {
+              const localAuthed = this.ctx.connection.isOwnerAuthenticated(request)
               table.push(
-                { kind: 'global', name: '__DSH_PUBLIC_SHELL__', value: true },
+                { kind: 'global', name: '__DSH_PUBLIC_SHELL__', value: !localAuthed },
                 { kind: 'global', name: '__DSH_PLATFORM_LINKS__', value: options.publicPlatforms?.() ?? [] },
                 { kind: 'global', name: REMOTE_ACCESS_SNAPSHOT_KEY,
-                  value: { type: 'baseline', owner: false, grants: [] } },
+                  value: localAuthed
+                    ? { type: 'baseline', owner: true }
+                    : { type: 'baseline', owner: false, grants: [] } },
               );
               return;
             }

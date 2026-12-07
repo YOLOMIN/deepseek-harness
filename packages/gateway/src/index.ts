@@ -25,7 +25,7 @@ import type {} from '@deepseek-ai/dsh-aiops-mcp-controller';
 import { readLegacyHistory } from './legacy-history.ts';
 import type { SseEvent } from './session-adapter/sse-event.ts';
 import { authorizeGatewayRequest, externalUserFromBody } from './gateway-auth.ts';
-import { ExternalUserIds, hasValidSubjectKey, resolveExternalIdentity } from './external-identity.ts';
+import { ExternalUserIds, hasValidSubjectKey, probePlatformSubject, resolveExternalIdentity, sealExternalSubject } from './external-identity.ts';
 import { UserSessionLifecycle } from './user-session-lifecycle.ts';
 
 export { parseExecActions, shouldPushSolution } from './solutions.ts';
@@ -211,7 +211,6 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   async function identity(
     subject: string,
   ): Promise<{ uid: number; username: string; role: number; manageConsole: boolean }> {
-    console.error("[gateway-identity] mode=", config.identityMode, "keyLen=", config.userSubjectKey?.length);
     if (config.identityMode === 'mcp') {
       return resolveExternalIdentity(config, subject, externalUserIds);
     }
@@ -339,6 +338,38 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   async function ensurePlatformWorkspace(): Promise<Workspace> {
     return platformWorkspace.ensure();
   }
+
+  async function syncPlatformIntegration(): Promise<void> {
+    const descriptor = ctx.get('settings')?.describe().find(row => row.ns === 'ui-settings-account');
+    const value = descriptor?.value;
+    if (typeof value !== 'object' || value === null) return;
+    const encoded: unknown = Reflect.get(value, 'operationsPlatformsJson');
+    const defaultId: unknown = Reflect.get(value, 'defaultPlatformId');
+    if (typeof encoded !== 'string') return;
+    const parsed: unknown = JSON.parse(encoded);
+    if (!Array.isArray(parsed)) throw new Error('Platform integration list must be an array');
+    const selected = parsed.find(item => typeof item === 'object' && item !== null
+      && Reflect.get(item, 'id') === defaultId) ?? parsed[0];
+    if (typeof selected !== 'object' || selected === null) return;
+    const loginUrl: unknown = Reflect.get(selected, 'loginUrl');
+    const token: unknown = Reflect.get(selected, 'authToken');
+    if (typeof loginUrl !== 'string' || typeof token !== 'string') return;
+    config.platformOrigin = new URL(loginUrl).origin;
+    config.platformBearerToken = token;
+    if (token.trim() === '') return;
+    await ensurePlatformWorkspace();
+    ctx.remoteAccess.invalidate();
+  }
+
+  ctx.on('settings/document-updated', (namespace) => {
+    if (namespace !== 'ui-settings-account') return;
+    void syncPlatformIntegration().catch((error: unknown) => {
+      ctx.logger.error(`Platform integration synchronization failed: ${String(error)}`);
+    });
+  });
+  await syncPlatformIntegration().catch((error: unknown) => {
+    ctx.logger.error(`Initial platform integration synchronization failed: ${String(error)}`);
+  });
   const browser = config.browserTarget === '' ? undefined : new BrowserIntegration(
     ctx,
     {
@@ -505,6 +536,35 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     return [...native, ...legacy].sort(
       (left, right) => right.lastActiveAt - left.lastActiveAt,
     );
+  }
+
+  async function platformProxyHealth(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    if (req.method !== 'POST') {
+      json(res, 405, { status: -1, msg: 'method not allowed' })
+      return
+    }
+    if (!ctx.connection.isOwnerAuthenticated(req)) {
+      json(res, 401, { status: -1, msg: '请先登录 DSH 账户' })
+      return
+    }
+    try {
+      const payload = await requestBody(req)
+      const origin = new URL(typeof payload.origin === 'string' ? payload.origin : '').origin
+      const token = typeof payload.token === 'string' ? payload.token : ''
+      const loginName = config.consoleAdminUsers[0]
+      if (token.trim() === '' || loginName === undefined || !hasValidSubjectKey(config.userSubjectKey)) {
+        json(res, 400, { status: -1, msg: '平台地址、Token 或用户主体配置不完整' })
+        return
+      }
+      const subject = sealExternalSubject(loginName, config.userSubjectKey)
+      const ok = await probePlatformSubject(
+        { ...config, platformOrigin: origin, platformBearerToken: token, requestTimeoutMs: 8000 },
+        subject,
+      )
+      json(res, ok ? 200 : 502, { status: ok ? 0 : -1, msg: ok ? '' : '平台鉴权失败，请检查地址和平台凭证' })
+    } catch (error) {
+      json(res, 502, { status: -1, msg: error instanceof Error ? error.message : '平台不可达或凭证无效' })
+    }
   }
 
   async function health(_req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -871,7 +931,6 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
             }
 
             async function invoke(): Promise<void> {
-              console.error("[gateway-invoke]", route.path, req.method);
               if (route.path === '/health') {
                 await route.handler(req, res);
                 return;
@@ -899,8 +958,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
                   subject = externalUserFromBody({ user: req.headers['x-scmms-user'] });
                 }
                 if (subject === undefined) {
-                  const debugPayload = payload === undefined ? 'undefined' : JSON.stringify(payload).slice(0, 200);
-                  json(res, 400, { status: -1, msg: `缺少或非法 user: payload=${debugPayload}` });
+                  json(res, 400, { status: -1, msg: '缺少或非法 user' });
                   return;
                 }
                 user = await authorizeExternalUser(subject);
@@ -943,6 +1001,13 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         },
       ),
       `gateway: ${route.path}`,
+    );
+  }
+  const browserWeb = ctx.connection.browserPeer.ctx.get('webServer');
+  if (browserWeb !== undefined && browserWeb !== ctx.webServer) {
+    ctx.effect(
+      () => browserWeb.register({ kind: 'exact', path: '/api/platform-proxy/health', handler: platformProxyHealth }),
+      'gateway: browser platform credential probe',
     );
   }
   ctx.effect(() => function disposeGateway() {

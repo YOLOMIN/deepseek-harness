@@ -162,6 +162,11 @@ export async function apply(ctx: Context, config?: ConnectionConfig): Promise<vo
       kind: 'exact', path: CONNECT_PATH,
       handler: (req, res) => { connection.authorizeConnect(req, res) },
     }), 'client-connection: /connect route')
+    // 本地账户登录：预置默认管理员，支持 DSH 自身账户体系
+    const localAdminUser = process.env.DSH_LOCAL_ADMIN_USERNAME ?? 'admin'
+    const localAdminPassword = process.env.DSH_LOCAL_ADMIN_PASSWORD ?? 'Dsh@2026'
+    const dshHome = process.env.DSH_HOME ?? '/var/lib/dsh'
+    connection.registerLocalAuth(webCtx, dshHome, localAdminUser, localAdminPassword)
   })
   ctx.inject(['attachments'], (attachmentCtx) => {
     assertImageBodyCapacity(attachmentCtx, maxRequestBodyBytes)

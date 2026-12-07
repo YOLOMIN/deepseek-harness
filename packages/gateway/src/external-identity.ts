@@ -1,4 +1,4 @@
-import { createDecipheriv } from 'node:crypto';
+import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 
@@ -28,6 +28,16 @@ const SUBJECT_KEY_PATTERN = /^[0-9a-fA-F]{64}$/u;
 /** Check whether the configured subject key is a usable AES-256 key. */
 export function hasValidSubjectKey(keyHex: string): boolean {
   return SUBJECT_KEY_PATTERN.test(keyHex);
+}
+
+/** Issue a platform-compatible sealed subject for an authenticated connection probe. */
+export function sealExternalSubject(loginName: string, keyHex: string): string {
+  if (!hasValidSubjectKey(keyHex) || loginName === '') throw new Error('Invalid platform subject configuration');
+  const nonce = randomBytes(NONCE_BYTES);
+  const cipher = createCipheriv('aes-256-gcm', Buffer.from(keyHex, 'hex'), nonce);
+  const encrypted = cipher.update(loginName, 'utf8');
+  const ciphertext = Buffer.concat([encrypted, cipher.final()]);
+  return SUBJECT_PREFIX + Buffer.concat([nonce, ciphertext, cipher.getAuthTag()]).toString('base64url');
 }
 
 /**

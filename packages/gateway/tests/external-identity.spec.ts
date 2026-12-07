@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createCipheriv, randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { mkdtemp, writeFile } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -11,6 +11,7 @@ import {
   hasValidSubjectKey,
   probePlatformSubject,
   resolveExternalIdentity,
+  sealExternalSubject,
   type ExternalIdentityConfig,
 } from '../src/external-identity.ts';
 
@@ -18,11 +19,7 @@ const KEY = randomBytes(32).toString('hex');
 
 /** Seal a login name with the platform subject layout. */
 function seal(loginName: string, keyHex: string): string {
-  const nonce = randomBytes(12);
-  const cipher = createCipheriv('aes-256-gcm', Buffer.from(keyHex, 'hex'), nonce);
-  const encrypted = Buffer.concat([cipher.update(loginName, 'utf8'), cipher.final()]);
-  const raw = Buffer.concat([nonce, encrypted, cipher.getAuthTag()]);
-  return `su_${raw.toString('base64url')}`;
+  return sealExternalSubject(loginName, keyHex);
 }
 
 /** Start a fake platform MCP endpoint that admits only the expected subject. */

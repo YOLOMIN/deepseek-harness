@@ -85,28 +85,33 @@ export async function operationsHealth(platform: OperationsPlatformConfig): Prom
  * @returns verified display account, or null after logout or when no platform session exists.
  */
 export async function platformBrowserAccount(action: 'identity' | 'logout'): Promise<OperationsAccount | null> {
-  const origin = window.__DSH_PLATFORM_AUTH_ORIGIN__
-  if (origin === undefined) {
-    if (action === 'identity') return null
-    throw new Error('Platform account service is not configured')
+  const stored = localStorage.getItem(PLATFORM_ACCOUNT_KEY)
+  let local = false
+  try { local = (JSON.parse(stored ?? 'null') as { providerId?: string } | null)?.providerId === 'dsh-local' }
+  catch { localStorage.removeItem(PLATFORM_ACCOUNT_KEY) }
+  if (action === 'logout') {
+    const origin = local ? window.location.origin : window.__DSH_PLATFORM_AUTH_ORIGIN__ ?? window.location.origin
+    const path = local ? '/api/auth/local-logout' : '/platform-auth/logout'
+    const response = await fetch(new URL(path, origin), { method: 'POST', credentials: 'include' })
+    if (!response.ok) throw new Error('Sign-out failed')
+    return null
   }
-  const endpoint = new URL(`/platform-auth/${action}`, origin)
-  const response = await fetch(endpoint.href, {
-    method: 'POST', credentials: 'include',
-    headers: { 'Content-Type': 'application/json' },
-    body: '{}',
+  const localAccount = await readAccount('/api/auth/local-identity', window.location.origin)
+  if (localAccount !== null) return localAccount
+  const origin = window.__DSH_PLATFORM_AUTH_ORIGIN__ ?? window.location.origin
+  return readAccount('/platform-auth/identity', origin)
+}
+
+const PLATFORM_ACCOUNT_KEY = 'aiops.account'
+
+async function readAccount(path: string, origin: string): Promise<OperationsAccount | null> {
+  const response = await fetch(new URL(path, origin), {
+    method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: '{}',
   })
-  if (!response.ok) {
-    if (action === 'identity') return null
-    throw new Error('Platform sign-out failed')
-  }
+  if (!response.ok) return null
   const body = recordOf(await response.json())
   const result = recordOf(body?.result)
-  if (result?.ok !== true) {
-    if (action === 'identity') return null
-    throw new Error('Platform sign-out failed')
-  }
-  if (action === 'logout') return null
+  if (result?.ok !== true) return null
   const value = recordOf(result.value)
   if (typeof value?.name !== 'string' || typeof value.role !== 'number') return null
   return { name: value.name, role: value.role, providerId: typeof value.providerId === 'string' ? value.providerId : 'scmms' }

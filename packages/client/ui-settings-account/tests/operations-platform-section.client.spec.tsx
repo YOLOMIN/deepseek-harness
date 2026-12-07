@@ -50,8 +50,8 @@ it('adds a platform, selects it as default, and saves the complete list', async 
   const { savePlatforms } = mount(DEFAULT_OPERATIONS_PLATFORMS)
   fireEvent.click(screen.getByRole('button', { name: en.operationsAdd }))
   const inputs = screen.getAllByRole('textbox')
-  fireEvent.change(inputs[6]!, { target: { value: 'Second Platform' } })
-  fireEvent.change(inputs[7]!, { target: { value: 'https://second.example/login' } })
+  fireEvent.change(inputs[4]!, { target: { value: 'Second Platform' } })
+  fireEvent.change(inputs[5]!, { target: { value: 'https://second.example/login' } })
   fireEvent.click(screen.getAllByRole('radio', { name: en.operationsDefault })[1]!)
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: en.operationsSave })) })
   expect(savePlatforms).toHaveBeenCalledOnce()
@@ -62,12 +62,38 @@ it('adds a platform, selects it as default, and saves the complete list', async 
   expect(screen.getByRole('alert').textContent).toBe(en.operationsSaved)
 })
 
-it('checks adapter health and reports a refused save', async () => {
-  vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 204 })))
-  const { savePlatforms } = mount(DEFAULT_OPERATIONS_PLATFORMS, vi.fn(async () => false))
+it('checks platform credentials and reports a refused save', async () => {
+  const fetchMock = vi.fn(async () => new Response(JSON.stringify({ status: 0 }), { status: 200 }))
+  vi.stubGlobal('fetch', fetchMock)
+  const configured = {
+    ...DEFAULT_OPERATIONS_PLATFORMS,
+    operationsPlatforms: [{ ...DEFAULT_OPERATIONS_PLATFORMS.operationsPlatforms[0]!, authToken: 'platform-token' }],
+  }
+  const { savePlatforms } = mount(configured, vi.fn(async () => false))
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: en.operationsCheck })) })
   expect(screen.getByRole('status').textContent).toBe(en.operationsCheckOk)
+  expect(fetchMock).toHaveBeenCalledWith('/api/platform-proxy/health', expect.objectContaining({
+    method: 'POST', body: expect.stringContaining('platform-token'),
+  }))
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: en.operationsSave })) })
   expect(savePlatforms).toHaveBeenCalledOnce()
   expect(screen.getByRole('alert').textContent).toBe(en.operationsSaveFailed)
+})
+
+
+it('requires a token and reports rejected platform credentials', async () => {
+  const fetchMock = vi.fn(async () => new Response(JSON.stringify({ status: -1 }), { status: 502 }))
+  vi.stubGlobal('fetch', fetchMock)
+  mount(DEFAULT_OPERATIONS_PLATFORMS)
+  expect(screen.getByRole('button', { name: en.operationsCheck })).toHaveProperty('disabled', true)
+  expect(fetchMock).not.toHaveBeenCalled()
+  cleanup()
+
+  const configured = {
+    ...DEFAULT_OPERATIONS_PLATFORMS,
+    operationsPlatforms: [{ ...DEFAULT_OPERATIONS_PLATFORMS.operationsPlatforms[0]!, authToken: 'wrong-token' }],
+  }
+  mount(configured)
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: en.operationsCheck })) })
+  expect(screen.getByRole('status').textContent).toBe(en.operationsCheckFailed)
 })

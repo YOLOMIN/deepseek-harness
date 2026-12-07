@@ -221,7 +221,7 @@ it.each([en, zh])('offers settings, contact and both sign-in methods from the si
   expect(operations.contactUs).toHaveBeenCalledOnce()
 })
 
-it('keeps DeepSeek sign-in available when the operations platform is unreachable', async () => {
+it('keeps DeepSeek sign-in available when local authentication is unreachable', async () => {
   vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('fetch failed') }))
   const operations = operationsOf({ status: 'signed-out', attempt: null })
   const { AccountMenu } = await import('../src/client/AccountMenu.tsx')
@@ -245,7 +245,7 @@ it('keeps DeepSeek sign-in available when the operations platform is unreachable
   expect(operations.start).toHaveBeenCalledOnce()
 })
 
-it('does not treat a provider password reply as a verified Host identity', async () => {
+it('does not treat an unverified local login reply as a DSH identity', async () => {
   const operations = operationsOf({ status: 'signed-out', attempt: null })
   operations.hooks.platforms.getSnapshot = () => ({
     status: 'ready', base: undefined, user: undefined, revision: 1, writable: true,
@@ -273,7 +273,7 @@ it('does not treat a provider password reply as a verified Host identity', async
   fireEvent.change(within(dialog).getByRole('textbox', { name: en.platformUsername }), { target: { value: 'operator' } })
   fireEvent.change(within(dialog).getByLabelText(en.platformPassword), { target: { value: 'secret' } })
   await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: en.signIn })) })
-  expect(fetchMock).toHaveBeenCalledWith('https://second.example/login', expect.objectContaining({ method: 'POST' }))
+  expect(fetchMock).toHaveBeenCalledWith('/api/auth/local-login', expect.objectContaining({ method: 'POST' }))
   expect(localStorage.getItem('aiops.account')).toBeNull()
   expect(within(dialog).getByRole('alert').textContent).toBe(en.platformLoginFailed)
 })

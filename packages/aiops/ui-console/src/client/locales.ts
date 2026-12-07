@@ -5,7 +5,7 @@ export const NS = 'aiops'
 
 /** Simplified Chinese dictionary (the key-set source of truth). */
 export const zh = {
-  'signInRequired': '请先从接入平台登录后进入智能运维控制台。',
+  'signInRequired': '请先登录 DSH 账户后进入智能运维控制台。',
   'platformSetup': '平台对接配置',
   'platformLogin': '前往平台登录',
   'archive.title': '评价诊断并归档',
@@ -20,7 +20,7 @@ export const zh = {
 
 /** English dictionary. */
 export const en: Record<keyof typeof zh, string> = {
-  'signInRequired': 'Configure a platform integration and sign in through that platform to use the console.',
+  'signInRequired': 'Sign in with a DSH account to use the console.',
   'platformSetup': 'Platform integrations',
   'platformLogin': 'Sign in through platform',
   'archive.title': 'Evaluate and archive diagnosis',

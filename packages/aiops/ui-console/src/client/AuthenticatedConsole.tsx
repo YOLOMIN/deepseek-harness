@@ -16,12 +16,17 @@ export function AuthenticatedConsole(props: ComponentProps<typeof AiopsConsolePa
       if (pending) return
       pending = true
       try {
-        const origin = window.__DSH_PLATFORM_AUTH_ORIGIN__
-        if (origin === undefined) { if (live) setVerified(false); return }
-        const response = await fetch(new URL('/platform-auth/identity', origin), {
+        const localResponse = await fetch(new URL('/api/auth/local-identity', window.location.origin), {
           method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' },
           body: '{}', signal: AbortSignal.timeout(5000),
         })
+        const response = localResponse.ok ? localResponse : await fetch(
+          new URL('/platform-auth/identity', window.__DSH_PLATFORM_AUTH_ORIGIN__ ?? window.location.origin),
+          {
+            method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' },
+            body: '{}', signal: AbortSignal.timeout(5000),
+          },
+        )
         const body = response.ok ? await response.json() as { result?: { ok?: boolean } } : undefined
         if (live) setVerified(body?.result?.ok === true)
       } catch { if (live) setVerified(false) }
@@ -34,7 +39,7 @@ export function AuthenticatedConsole(props: ComponentProps<typeof AiopsConsolePa
     return () => { live = false; clearInterval(timer); window.removeEventListener('focus', checkOnFocus) }
   }, [])
   if (!verified) return <section style={{ padding: 24 }}>
-    <p role="status">{props.t?.('signInRequired') ?? '请先从接入平台登录后进入智能运维控制台。'}</p>
+    <p role="status">{props.t?.('signInRequired') ?? '请先登录 DSH 账户后进入智能运维控制台。'}</p>
   </section>
   return <AiopsConsolePage {...props} />
 }

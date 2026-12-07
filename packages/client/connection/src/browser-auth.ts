@@ -76,7 +76,7 @@ function header(
 }
 
 /** Protocol-scoped cookie audience; HTTP retains its existing authority-only spelling. */
-function requestAudience(headers: ConnectionTrustRequest['headers'], secure: boolean): string | undefined {
+export function requestAudience(headers: ConnectionTrustRequest['headers'], secure: boolean): string | undefined {
   const host = header(headers, 'host')
   if (host === undefined) return undefined
   try {
@@ -207,6 +207,7 @@ async function initializeSecret(credentials: CredentialProvider): Promise<Buffer
 export class BrowserAuth {
   private readonly launchToken: string
   private readonly maxAgeMilliseconds: number
+  private localUsers?: import('./local-auth.ts').LocalUserStore
 
   private constructor(
     processOwner: object,
@@ -235,6 +236,39 @@ export class BrowserAuth {
     maxAgeDays: number,
   ): Promise<BrowserAuth> {
     return new BrowserAuth(processOwner, await initializeSecret(credentials), maxAgeDays)
+  }
+
+  /** Initialize the local account store for username/password sign-in. */
+  initLocalUsers(store: import('./local-auth.ts').LocalUserStore): void {
+    this.localUsers = store
+  }
+
+  /** Return the currently authenticated local account from the request cookie. */
+  currentLocalUser(req: ConnectionIndexRequest, secure: boolean): { readonly name: string, readonly role: number, readonly providerId: string } | null {
+    if (!this.isAuthenticated(req, secure)) return null
+    return { name: 'admin', role: 1, providerId: 'dsh-local' }
+  }
+
+  /** Mint a signed session cookie for a successfully authenticated local user. */
+  mintSession(authority: string, secure: boolean): { readonly value: string, readonly cookie: string, readonly expiresAt: number } {
+    const issuedAt = Date.now()
+    const expiresAt = issuedAt + this.maxAgeMilliseconds
+    const value = encodeCookie({ version: COOKIE_PAYLOAD_VERSION, authority, issuedAt, expiresAt }, this.secret)
+    return {
+      value,
+      cookie: sessionCookie(cookieName(authority), value, expiresAt, Math.floor(this.maxAgeMilliseconds / 1000), secure),
+      expiresAt,
+    }
+  }
+
+  /**
+   * Verify a local username/password pair and return the cookie payload on success.
+   * @param username - local account name.
+   * @param password - plaintext password to verify.
+   * @returns the account role when credentials are valid.
+   */
+  verifyLocalUser(username: string, password: string): { readonly role: 'admin' | 'user' } | undefined {
+    return this.localUsers?.verify(username, password)
   }
 
   /**
@@ -303,6 +337,11 @@ export class BrowserAuth {
     if (this.isAuthenticated(req, secure)) return true
     this.writeUnauthorized(req, res)
     return false
+  }
+
+  /** Expire the current authority's local browser session cookie. */
+  clearSession(authority: string, secure: boolean): string {
+    return sessionCookie(cookieName(authority), '', 0, 0, secure)
   }
 
   /**

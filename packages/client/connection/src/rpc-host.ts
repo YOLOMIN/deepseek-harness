@@ -13,7 +13,7 @@ import { clientRequestSchema } from './rpc-schema.ts'
 import { bridge } from './http-bridge.ts'
 import { isRemoteAuthority, isTrustedApiRequest } from './api-request-trust.ts'
 import { API_PATH } from './api-path.ts'
-import type { BrowserAuth } from './browser-auth.ts'
+import { BrowserAuth, requestAudience } from './browser-auth.ts'
 import { Peer } from './peer.ts'
 import type {
   PeerAdmission,
@@ -70,6 +70,7 @@ declare module '@deepseek-ai/cordis' {
 export class HostConnectionService extends Service implements HostConnectionHandle {
   /** The Peer every authenticated browser connection shares. */
   readonly browserPeer: PeerScope
+  private localUsers?: import('./local-auth.ts').LocalUserStore
   private readonly peers = new Map<PeerId, PeerRecord>()
   private readonly owner: Context
   private disposed = false
@@ -153,8 +154,6 @@ export class HostConnectionService extends Service implements HostConnectionHand
   admit(request: ConnectionTrustRequest): PeerAdmission {
     if (!this.isTrusted(request)) return { rejection: 403 }
     if (this.disposed) return { rejection: 401 }
-    // 开发环境开关：公共 shell 模式下匿名也授予完整读写权限
-    if (process.env.DSH_ALLOW_ANONYMOUS_WRITE === 'true') return { peer: this.browserPeer }
     const delegated = this.browserAdmission(request)
     if (delegated !== undefined) return delegated
     const secure = this.owner.get('webServer')?.protocol === 'https:'
@@ -342,6 +341,94 @@ export class HostConnectionService extends Service implements HostConnectionHand
       () => owner.webServer.register(route),
       `client-connection: ${channel} rpc channel`,
     )
+  }
+
+  /** Register the local username/password sign-in endpoint. */
+  registerLocalAuth(owner: Context, homeDir: string, defaultUsername: string, defaultPassword: string): void {
+    void import('./local-auth.ts').then(async ({ LocalUserStore }) => {
+      const { join } = await import('node:path')
+      this.localUsers = await LocalUserStore.open(
+        join(homeDir, 'local-users.json'), defaultUsername, defaultPassword,
+      )
+      this.browserAuth.initLocalUsers(this.localUsers)
+    })
+    const route: WebRoute = {
+      kind: 'exact',
+      path: '/api/auth/local-login',
+      handler: async (req, res) => {
+        if (req.method !== 'POST') {
+          res.writeHead(405).end()
+          return
+        }
+        const chunks: Buffer[] = []
+        for await (const chunk of req) chunks.push(chunk as Buffer)
+        let body: { username?: string, password?: string }
+        try {
+          body = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+        } catch {
+          res.writeHead(400, { 'content-type': 'application/json' })
+          res.end(JSON.stringify({ status: -1, msg: 'invalid request body' }))
+          return
+        }
+        const username = typeof body.username === 'string' ? body.username : ''
+        const password = typeof body.password === 'string' ? body.password : ''
+        const verified = this.localUsers?.verify(username, password)
+        if (verified === undefined) {
+          res.writeHead(401, { 'content-type': 'application/json' })
+          res.end(JSON.stringify({ status: -1, msg: '用户名或密码错误' }))
+          return
+        }
+        const secure = this.owner.get('webServer')?.protocol === 'https:'
+        const authority = requestAudience(req.headers, secure)
+        if (authority === undefined) {
+          res.writeHead(400, { 'content-type': 'application/json' })
+          res.end(JSON.stringify({ status: -1, msg: 'cannot determine request authority' }))
+          return
+        }
+        const session = this.browserAuth.mintSession(authority, secure)
+        res.writeHead(200, {
+          'content-type': 'application/json',
+          'set-cookie': session.cookie,
+        })
+        res.end(JSON.stringify({ status: 0, data: { username, role: verified.role } }))
+      },
+    }
+    owner.effect(() => owner.webServer.register(route), 'client-connection: local auth')
+    // 本地身份查询：返回当前本地登录的账户信息
+    const identityRoute: WebRoute = {
+      kind: 'exact',
+      path: '/api/auth/local-identity',
+      handler: async (req, res) => {
+        if (req.method !== 'POST') { res.writeHead(405).end(); return }
+        const secure = this.owner.get('webServer')?.protocol === 'https:'
+        if (!this.browserAuth.isAuthenticated(req, secure)) {
+          res.writeHead(401, { 'content-type': 'application/json' })
+          res.end(JSON.stringify({ result: { ok: false } }))
+          return
+        }
+        const account = this.browserAuth.currentLocalUser(req, secure)
+        res.writeHead(200, { 'content-type': 'application/json' })
+        res.end(JSON.stringify({ result: { ok: true, value: account } }))
+      },
+    }
+    owner.effect(() => owner.webServer.register(identityRoute), 'client-connection: local identity')
+    const logoutRoute: WebRoute = {
+      kind: 'exact',
+      path: '/api/auth/local-logout',
+      handler: async (req, res) => {
+        if (req.method !== 'POST') { res.writeHead(405).end(); return }
+        const secure = this.owner.get('webServer')?.protocol === 'https:'
+        const authority = requestAudience(req.headers, secure)
+        if (authority === undefined) { res.writeHead(400).end(); return }
+        res.writeHead(200, {
+          'content-type': 'application/json',
+          'cache-control': 'no-store',
+          'set-cookie': this.browserAuth.clearSession(authority, secure),
+        })
+        res.end(JSON.stringify({ result: { ok: true, value: null } }))
+      },
+    }
+    owner.effect(() => owner.webServer.register(logoutRoute), 'client-connection: local logout')
   }
 
   private registerInterceptor(

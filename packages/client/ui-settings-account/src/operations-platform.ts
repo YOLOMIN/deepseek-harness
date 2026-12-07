@@ -84,6 +84,7 @@ function platformOf(value: unknown): OperationsPlatformConfig {
     loginUrl: optionalEndpoint(requiredText(item.loginUrl, 'loginUrl'), 'loginUrl'),
     ticketLoginUrl: optionalEndpoint(item.ticketLoginUrl, 'ticketLoginUrl'),
     healthUrl: optionalEndpoint(item.healthUrl, 'healthUrl'),
+    authToken: typeof item.authToken === 'string' ? item.authToken : '',
   }
 }
 

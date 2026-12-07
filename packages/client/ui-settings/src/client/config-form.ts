@@ -126,11 +126,11 @@ export class ConfigFormController<T> implements ConfigForm<T> {
    * @param expectedRevision - optional fixed revision read by the domain editor.
    * @returns whether the Host accepted the mutation, after any recovery read.
    */
-  mutate(ops: readonly SettingsPathOpView[], expectedRevision?: number): Promise<boolean> {
+  mutate(ops: readonly SettingsPathOpView[], expectedRevision?: number | null): Promise<boolean> {
     const ownedOps = structuredClone(ops) as SettingsPathOpView[]
     const generation = ++this.writeGeneration
     return this.enqueue(async () => {
-      const revision = expectedRevision ?? this.pendingRevision ?? this.getSnapshot().revision
+      const revision = expectedRevision === null ? undefined : (expectedRevision ?? this.pendingRevision ?? this.getSnapshot().revision)
       const response = await this.ctx.remote.settings.mutate(this.spec.namespace, ownedOps, revision)
       if (!response.ok) {
         await this.recover(generation)
