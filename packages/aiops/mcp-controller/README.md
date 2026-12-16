@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Mount MCP server management for the Platform operations console. The controller lists servers from the deployment's Nacos MCP registry read surface (`/v0/servers`), merges each row with the live connection state, and connects/disconnects servers through the `aiopsMcp` Remote namespace. Connecting approves the endpoint after initialize and tools/list. The controller mounts `dsh-mcp-client` only in an admitted Agent scope, using that user's credential for the trusted platform origin. It never publishes a shared privileged Host client. Disconnecting immediately revokes those mounts and the execution guard.
+Mount MCP server management for the Platform operations console. The controller lists servers from the deployment's Nacos MCP registry read surface (`/v0/servers`), merges each row with the live connection state, and connects/disconnects servers through the `aiopsMcp` Remote namespace. Connecting approves the endpoint after initialize and tools/list. The controller mounts `dsh-mcp-client` only in an admitted Agent scope, using that user's credential for the trusted platform origin. Sequential and concurrent mounts for the same Agent, server and connection share one client; different Agents retain independent mounts, and changed connections replace the old client before mounting the new one. It never publishes a shared privileged Host client. Disconnecting immediately revokes those mounts and the execution guard.
 
 ## Table of Contents
 
@@ -38,8 +38,8 @@ Connecting or disconnecting a server changes the available tool list of later tu
 <a id="known-limitations-and-deferred-work"></a>
 
 - Explicitly enabled connection names persist in `<settingsPath>.connections.json`; Gateway startup restores them through registry lookup and handshake. Credentials remain in settings. Changing registry, namespace or endpoint credentials disconnects existing capabilities and requires explicit reconnection.
-- Newly connected servers attach when an Agent is created or restored. Disconnecting and disabling invocation revoke existing mounts immediately; reconnect before the next diagnosis turn. Startup fails closed if a previously enabled endpoint cannot be verified.
-- Tool lists are observed at connect time; a never-connected server shows no tools in the detail dialog.
+- Newly connected servers attach when an Agent is created or restored. Disconnecting and disabling invocation revoke existing mounts immediately; reconnect before the next diagnosis turn. A service-only startup handshake rejected with HTTP 401 remains enabled but disconnected until Agent setup retries with the verified user subject; other startup verification failures still fail closed.
+- Tool lists are observed at connect time or during user-scoped Agent setup; a pending or never-connected server shows no tools in the detail dialog.
 - Register/unregister writes go through the Nacos console admin API (`POST|DELETE /v3/console/ai/mcp`) with the configured console account.
 
 <a id="dev-note"></a>

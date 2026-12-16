@@ -71,6 +71,7 @@ export class HostConnectionService extends Service implements HostConnectionHand
   /** The Peer every authenticated browser connection shares. */
   readonly browserPeer: PeerScope
   private localUsers?: import('./local-auth.ts').LocalUserStore
+  private readonly browserAccountPeers = new Map<string, Peer>()
   private readonly peers = new Map<PeerId, PeerRecord>()
   private readonly owner: Context
   private disposed = false
@@ -96,7 +97,12 @@ export class HostConnectionService extends Service implements HostConnectionHand
     this.browserPeer = new Peer(ctx, { principal: { kind: 'owner' } })
     ctx.effect(() => async () => {
       this.disposed = true
-      const peers = [this.browserPeer, ...Array.from(this.peers.values(), record => record.peer)]
+      const peers = [
+        this.browserPeer,
+        ...this.browserAccountPeers.values(),
+        ...Array.from(this.peers.values(), record => record.peer),
+      ]
+      this.browserAccountPeers.clear()
       this.peers.clear()
       await Promise.all(peers.map(peer => peer.dispose()))
     }, 'client-connection: Peer scopes')
@@ -150,17 +156,27 @@ export class HostConnectionService extends Service implements HostConnectionHand
     return 'rejection' in admission ? admission.rejection : undefined
   }
 
-  /** Browser requests share an owner Peer; API HTTP does not depend on an attached socket. */
+  /** Browser requests use the authenticated local account's Peer; API HTTP uses its operator Peer. */
   admit(request: ConnectionTrustRequest): PeerAdmission {
     if (!this.isTrusted(request)) return { rejection: 403 }
     if (this.disposed) return { rejection: 401 }
     const delegated = this.browserAdmission(request)
     if (delegated !== undefined) return delegated
     const secure = this.owner.get('webServer')?.protocol === 'https:'
+    const account = this.browserAuth.currentLocalUser?.(request, secure)
+    if (account !== null && account !== undefined) return { peer: this.browserAccountPeer(account.name) }
     if (this.browserAuth.isAuthenticated(request, secure)) return { peer: this.browserPeer }
     const id = this.browserAuth.authenticateApi(request, secure)
     const record = id === undefined ? undefined : this.peers.get(id)
     return record === undefined ? { rejection: 401 } : { peer: record.peer }
+  }
+
+  private browserAccountPeer(username: string): Peer {
+    const existing = this.browserAccountPeers.get(username)
+    if (existing !== undefined) return existing
+    const peer = new Peer(this.owner, { principal: { kind: 'owner', username } })
+    this.browserAccountPeers.set(username, peer)
+    return peer
   }
 
   /** Verify the deployment administrator independently of platform admission providers.
@@ -362,7 +378,7 @@ export class HostConnectionService extends Service implements HostConnectionHand
         }
         const chunks: Buffer[] = []
         for await (const chunk of req) chunks.push(chunk as Buffer)
-        let body: { username?: string, password?: string }
+        let body: { username?: string; password?: string }
         try {
           body = JSON.parse(Buffer.concat(chunks).toString('utf8'))
         } catch {
@@ -385,7 +401,7 @@ export class HostConnectionService extends Service implements HostConnectionHand
           res.end(JSON.stringify({ status: -1, msg: 'cannot determine request authority' }))
           return
         }
-        const session = this.browserAuth.mintSession(authority, secure)
+        const session = this.browserAuth.mintSession(authority, secure, username, verified.role)
         res.writeHead(200, {
           'content-type': 'application/json',
           'set-cookie': session.cookie,

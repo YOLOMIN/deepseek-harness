@@ -4,7 +4,6 @@ import {
   Toast, Menu, IconEllipsisOutlineMedium, IconPaperPlaneOutlineMedium, IconSettingsOutlineMedium, IconUserOutlineMedium,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { InjectFace, PropsLocale, PropsRuntime, PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots'
-import { DEFAULT_OPERATIONS_PLATFORMS, operationsPlatformsFromJson } from '../operations-platform.ts'
 import type { AccountSectionInjected } from './AccountSection.tsx'
 import { platformBrowserAccount, type OperationsAccount } from './operations-platform.ts'
 import { SignOutDialog } from './SignOutDialog.tsx'
@@ -23,7 +22,6 @@ declare global {
 
 const PLATFORM_KEY = 'aiops.account'
 const PLATFORM_EVENT = 'aiops-account'
-const DEFAULT_PLATFORMS = DEFAULT_OPERATIONS_PLATFORMS
 
 function writePlatformAccount(account: OperationsAccount | null): void {
   if (account) localStorage.setItem(PLATFORM_KEY, JSON.stringify(account))
@@ -60,7 +58,7 @@ export type AccountMenuProps = PropsRuntime<'settings.launcher'> & PropsLocale<'
  */
 export function AccountMenu({
   subscribeSessionExpired, subscribeModelSignInRequired, wide, settingsShortcut, openSettings, openOnboarding, settingsOpen,
-  useAccount, useTheme, usePlatforms, signOut, hasRunningAccountTasks, refreshAccount, bonusNoticeShown, bonusNoticeDismissed,
+  useAccount, useTheme, signOut, hasRunningAccountTasks, refreshAccount, bonusNoticeShown, bonusNoticeDismissed,
   contactUs, showLogin, start, cancel, avatarFailed, t, renderSlot,
 }: AccountMenuProps) {
   const anchor = useRef<HTMLDivElement>(null)
@@ -74,12 +72,6 @@ export function AccountMenu({
   const account = useAccount(state => state)
   const colorScheme = useTheme(snapshot => snapshot.active.colorScheme)
   const signedIn = account.view?.status === 'credential-stored'
-  const platformConfig = usePlatforms(state => state)
-  const settings = platformConfig.value
-    ? operationsPlatformsFromJson(platformConfig.value.operationsPlatformsJson, platformConfig.value.defaultPlatformId)
-    : DEFAULT_PLATFORMS
-  const providers = settings.operationsPlatforms
-  const defaultProvider = providers.find(item => item.id === settings.defaultPlatformId) ?? providers[0]
   const [signInNotice, setSignInNotice] = useState(0)
   useEffect(() => subscribeModelSignInRequired?.(() => { setSignInNotice(value => value + 1) }), [subscribeModelSignInRequired])
   const [expiryNotice, setExpiryNotice] = useState(false)
@@ -95,7 +87,7 @@ export function AccountMenu({
   useEffect(() => {
     let active = true
     const refresh = () => {
-      void platformBrowserAccount('identity').then(value => {
+      void platformBrowserAccount('identity').then((value) => {
         if (active) { setPlatformAccount(value); writePlatformAccount(value) }
       }).catch(() => { if (active) { setPlatformAccount(null); writePlatformAccount(null) } })
     }
@@ -105,12 +97,10 @@ export function AccountMenu({
     return () => { active = false; clearInterval(timer); window.removeEventListener('focus', refresh) }
   }, [])
   const [pfLoginOpen, setPfLoginOpen] = useState(false)
-  const [pfProviderId, setPfProviderId] = useState(DEFAULT_PLATFORMS.defaultPlatformId)
   const [pfName, setPfName] = useState('')
   const [pfPassword, setPfPassword] = useState('')
   const [pfBusy, setPfBusy] = useState(false)
   const [pfErr, setPfErr] = useState('')
-  const provider = providers.find(item => item.id === pfProviderId) ?? defaultProvider
   const requestSignOut = async () => {
     setBusy(true)
     try { setSignOutImpact(await hasRunningAccountTasks()); setOpen(false) }
@@ -122,7 +112,6 @@ export function AccountMenu({
   const openPlatformLogin = (): void => {
     setOpen(false)
     // DSH 本地账户登录：始终使用本地登录表单，不再跳转集中运维平台
-    setPfProviderId(defaultProvider?.id ?? DEFAULT_PLATFORMS.defaultPlatformId)
     setPfErr('')
     setPfLoginOpen(true)
   }
@@ -136,7 +125,7 @@ export function AccountMenu({
         body: JSON.stringify({ username: pfName, password: pfPassword }),
         credentials: 'include',
       })
-      const reply = await response.json() as { status?: number, msg?: string, data?: { username?: string, role?: string } }
+      const reply = await response.json() as { status?: number; msg?: string; data?: { username?: string; role?: string } }
       if (response.ok && reply.status === 0 && typeof reply.data?.username === 'string'
         && (reply.data.role === 'admin' || reply.data.role === 'user')) {
         const account = { name: reply.data.username, role: reply.data.role === 'admin' ? 1 : 0, providerId: 'dsh-local' }
@@ -208,10 +197,6 @@ export function AccountMenu({
           <div style={{ marginTop: 4, fontSize: 12, color: 'var(--dsw-alias-label-tertiary,#8a94a6)' }}>
             {t('platformLoginDescription')}
           </div>
-          {providers.length > 1 && <select style={dlgInputStyle} aria-label={t('platformProvider')} value={provider?.id ?? pfProviderId}
-            onChange={(e) => { setPfProviderId(e.target.value) }}>
-            {providers.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-          </select>}
           <input style={dlgInputStyle} placeholder={t('platformUsername')} aria-label={t('platformUsername')} value={pfName}
             onChange={(e) => { setPfName(e.target.value) }} />
           <input style={dlgInputStyle} type="password" placeholder={t('platformPassword')} aria-label={t('platformPassword')} value={pfPassword}

@@ -37,14 +37,8 @@ it(
     add('turn/end', 500, { turn: 1, reason: { kind: 'completed' } });
     const result = projectNativeHistory('s1', 50, events, 600);
     expect(result.messages.map(message => message.text)).toEqual(['diagnose node', 'answer']);
-    const replay = projectNativeHistory(
-      's1',
-      50,
-      events,
-      600,
-      turn => turn === 1 ? { pushed: true, id: 'solution-1' } : undefined,
-    );
-    expect(replay.messages[1]?.solution).toEqual({ pushed: true, id: 'solution-1' });
+    const replay = projectNativeHistory('s1', 50, events, 600);
+    expect(replay).toEqual(result);
     expect(result).toMatchObject(
       {
         title: 'diagnose node',
@@ -65,7 +59,7 @@ it(
   },
 );
 it(
-  'replays all successful tool-created approvals even when the turn is canceled',
+  'tracks tool completion without inventing a second approval store',
   () => {
     const events: SessionWireEvent[] = [];
     const add = (type: string, data: SessionWireEvent['data']) => events.push({ type, seq: events.length, time: events.length + 100, data });
@@ -105,25 +99,13 @@ it(
     add('turn/end', { turn: 1, reason: { kind: 'aborted' } });
     const history = projectNativeHistory('session', 50, events, 600);
     expect(history.messages).toHaveLength(1);
-    expect(history.messages[0]?.solutions).toEqual([
-      { pushed: true, id: 'approval-one', actions: 1, source: 'mcp' },
-      { pushed: true, id: 'approval-two', actions: 1, source: 'mcp' },
-    ]);
-    expect(history.messages[0]?.solution?.id).toBe('approval-one');
     expect(history.messages[0]?.tools?.at(-1)).toEqual(
       { name: 'mcp__ks-scmms-ops__node-cmd-exec', done: false },
     );
     expect(history.messages[0]?.tools?.[0]?.done).toBe(true);
-    const replay = projectNativeHistory(
-      'session',
-      50,
-      events,
-      600,
-      () => ({ pushed: true, id: 'completion-copy' }),
-    );
-    expect(replay.messages[0]?.solutions).toEqual(history.messages[0]?.solutions);
-    expect(projectNativeHistory('session', 50, events.slice(0, -1), 600).messages[0]?.solutions).toEqual(
-      history.messages[0]?.solutions,
-    );
+    const replay = projectNativeHistory('session', 50, events, 600);
+    expect(replay).toEqual(history);
+    expect(projectNativeHistory('session', 50, events.slice(0, -1), 600).messages[0]?.tools)
+      .toEqual(history.messages[0]?.tools);
   },
 );

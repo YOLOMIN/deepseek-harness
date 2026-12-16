@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { SESSION_FORMAT_VERSION, Session, SessionId } from '@deepseek-ai/dsh-session'
 import type { SessionEvent, SessionHeader } from '@deepseek-ai/dsh-session'
-import type { SessionLogSnapshot, SessionRecord } from '@deepseek-ai/dsh-session-query'
+import type { LogicalProjectionResult, LogicalSessionSource, SessionLogSnapshot, SessionRecord } from '@deepseek-ai/dsh-session-query'
 import { Context } from '@deepseek-ai/cordis'
 import AiopsLogController from '../src/index.ts'
 import { sessionToLogRows } from '../src/projection.ts'
@@ -66,6 +66,22 @@ function queryFixture(sessions: Array<{ id: string; preset?: string; events: Ses
   }))
   ctx.provide('sessionQuery', {
     listSessions: () => Promise.resolve(records),
+    projectSessions: <Value>(
+      sessionIds: readonly SessionId[],
+      project: (source: LogicalSessionSource) => Value,
+    ) => Promise.resolve(sessionIds.map((sessionId): LogicalProjectionResult<Value> => {
+      const found = sessions.find(session => SessionId(session.id) === sessionId)
+      if (found === undefined) return { sessionId, status: 'rejected', reason: new Error('unknown session') }
+      try {
+        return {
+          sessionId,
+          status: 'fulfilled',
+          value: project({ header: headerOf(found.id, found.preset), events: found.events }),
+        }
+      } catch (reason: unknown) {
+        return { sessionId, status: 'rejected', reason }
+      }
+    })),
     readSession: (sessionId: SessionId) => {
       const found = sessions.find(session => SessionId(session.id) === sessionId)
       if (found === undefined) return Promise.reject(new Error('unknown session'))
@@ -129,6 +145,19 @@ describe('AiopsLogController.query', () => {
     expect(page.rows.map(row => row.sessionId).sort()).toEqual(['s-inner', 's-ops', 's-ops', 's-ops'])
     expect(page.rows.find(row => row.sessionId === 's-inner')?.agent).toBe('系统智能体')
     expect(page.rows.find(row => row.sessionId === 's-ops')?.agent).toBe('运维智能体')
+  })
+
+  it('uses one batch projection instead of rereading every session separately', async () => {
+    const { ctx, controller } = queryFixture([
+      { id: 's-ops', preset: 'ops-agent', events: eventsOf(['turn/start', 'turn/end']) },
+      { id: 's-inner', preset: 'sys-agent', events: eventsOf(['turn/start']) },
+    ])
+    const readSession = vi.spyOn(ctx.sessionQuery, 'readSession')
+    const projectSessions = vi.spyOn(ctx.sessionQuery, 'projectSessions')
+    await controller.query(base)
+    expect(projectSessions).toHaveBeenCalledOnce()
+    expect(projectSessions.mock.calls[0]?.[0]).toEqual([SessionId('s-ops'), SessionId('s-inner')])
+    expect(readSession).not.toHaveBeenCalled()
   })
 
   it('adopts the agent preset recorded by the session events when the header has none', async () => {
@@ -223,6 +252,21 @@ describe('diagnosis evaluation and overview', () => {
       archivedSessions: 34, evaluatedSessions: 34, accurateSessions: 17,
       averageDurationMs: 5000, accuracyRate: 0.5,
     })
+  })
+
+  it('reads only archived sessions when computing diagnosis metrics', async () => {
+    const archivedEvents: SessionEvent[] = [
+      ...eventsOf(['turn/start', 'turn/end']),
+      { type: 'aiops/diagnosis-archived', seq: 3, time: 6000, data: { archivedAt: 6000 } } as SessionEvent,
+    ]
+    const { ctx, controller } = queryFixture([
+      { id: 'archived', preset: 'ops-agent', events: archivedEvents },
+      { id: 'active', preset: 'ops-agent', events: eventsOf(['turn/start']) },
+    ])
+    ctx.provide('workspaceRegistry', { archivedSessionIds: [SessionId('archived')] } as never)
+    const readSession = vi.spyOn(ctx.sessionQuery, 'readSession')
+    await controller.overview()
+    expect(readSession.mock.calls.map(([sessionId]) => sessionId)).toEqual([SessionId('archived')])
   })
 
   it('flushes archive records before returning success', async () => {

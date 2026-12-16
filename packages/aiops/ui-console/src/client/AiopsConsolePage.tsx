@@ -1,4 +1,3 @@
-import { SessionId } from '@deepseek-ai/dsh-session/types'
 /**
  * 智能运维控制台页面：智能体管理 / RAG 管理 / skills 管理 / 日志管理 / 记忆管理 / MCP 接口管理
  * 六个模块页签。RAG / skills / MCP 以市场式卡片网格展示管理对象，清单分页展示；
@@ -11,6 +10,7 @@ import type { GlobalStandardProps } from '@deepseek-ai/dsh-client-ui-slots'
 import type {} from '@deepseek-ai/dsh-api-remote-access/client'
 import css from './AiopsConsolePage.module.css'
 import { consumeInitialTab } from './initial-tab.ts'
+import { logDetailEntries } from './log-detail.ts'
 import type { AiopsAgentsFace } from './agents-face.ts'
 import type { AiopsLogsFace } from './logs-face.ts'
 import type { AiopsMemoryFace } from './memory-face.ts'
@@ -18,13 +18,13 @@ import type { AiopsSkillsFace } from './skills-face.ts'
 import type { AiopsMcpFace } from './mcp-face.ts'
 import type { AiopsRagFace } from './rag-face.ts'
 import type { AiopsAgentRow } from '@deepseek-ai/dsh-aiops-agent-controller/types'
-import type { AiopsLogKind, AiopsLogLevel, AiopsLogPage, AiopsLogRow } from '@deepseek-ai/dsh-aiops-log-controller/types'
+import type { AiopsLogDetail, AiopsLogKind, AiopsLogLevel, AiopsLogPage, AiopsLogRow } from '@deepseek-ai/dsh-aiops-log-controller/types'
 import type { AiopsMemoryDetail, AiopsMemoryKind, AiopsMemoryPage, AiopsMemoryRow, AiopsRecallConfig } from '@deepseek-ai/dsh-aiops-memory-controller/types'
 import type {
   AiopsSkillDetail, AiopsSkillPage, AiopsSkillRegistryConfig, AiopsSkillRow, AiopsSkillSettings, AiopsSkillStatus,
 } from '@deepseek-ai/dsh-aiops-skill-controller/types'
 import type {
-  AiopsMcpRegisterInput, AiopsMcpServerDetail, AiopsMcpServerPage, AiopsMcpServerRow, AiopsMcpSettings,
+  AiopsMcpServerDetail, AiopsMcpServerPage, AiopsMcpServerRow, AiopsMcpSettings,
 } from '@deepseek-ai/dsh-aiops-mcp-controller/types'
 import type {
   AiopsRagBase, AiopsRagBasePage, AiopsRagChunkPage, AiopsRagChunkRow, AiopsRagDocumentPage, AiopsRagDocumentRow,
@@ -38,6 +38,7 @@ import {
   IconThinkOutlineRegular,
   IconApiOutlineRegular,
   IconAgentPresetOutlineRegular,
+  Modal,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 
 /* ---------- 主题变量 ---------- */
@@ -225,11 +226,16 @@ function formatRelative(ts: number): string {
   return `${Math.floor(hours / 24)} 天前`
 }
 
-const DEFAULT_PERSONA = '你是操作系统智能运维平台的诊断智能体，'
-  + '你的职责是面向仿真计算集群开展智能诊断，按"感知—认知—推理—决策—行动—观察"的循环定位故障根因并给出处置建议。'
-  + '处理诊断类问题时，先调用 memory_recall 召回历史诊断经验（长期记忆）作参考；'
-  + '形成明确的故障诊断结论后，必须先调用 memory_record 工具沉淀经验（summary 为一句话结论，detail 为完整结论与处置建议），再输出最终答复；'
-  + '日常问答、寒暄或链路测试不要调用这两个工具。'
+const DEFAULT_PERSONA = `【角色定位】
+你是操作系统智能运维平台的诊断智能体，负责面向仿真计算集群定位故障根因并给出处置建议。
+
+【诊断流程】
+1. 按“感知—认知—推理—决策—行动—观察”循环开展诊断。
+2. 开始诊断时，先调用 memory_recall 召回历史诊断经验（长期记忆）作参考。
+3. 形成明确结论后，先调用 memory_record 沉淀经验，再输出最终答复：
+   - summary：一句话结论。
+   - detail：完整结论与处置建议。
+4. 日常问答、寒暄或链路测试不要调用 memory_recall 和 memory_record。`
 
 /** 智能体实例卡片：头像 + 职责 + 模型 + 会话统计 + 生命周期操作。 */
 function AgentCard(props: {
@@ -374,7 +380,7 @@ function AgentsTab({ face }: { face: AiopsAgentsFace }) {
 
       {editor !== null && (
         <div style={{ position: 'fixed', inset: 0, background: 'rgba(15,17,21,.45)', backdropFilter: 'blur(2px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 3000 }}>
-          <div style={{ ...card, width: 420, padding: '16px 18px', display: 'grid', gap: 12, boxShadow: '0 12px 40px rgba(0,0,0,.28)' }}>
+          <div style={{ ...card, width: 'min(640px, calc(100vw - 48px))', maxHeight: '90vh', overflowY: 'auto', padding: '16px 18px', display: 'grid', gap: 12, boxShadow: '0 12px 40px rgba(0,0,0,.28)' }}>
             <div style={{ display: 'flex', alignItems: 'center' }}>
               <span style={{ fontSize: 14, fontWeight: 600, color: V.text }}>{editor.mode === 'create' ? '创建智能体' : '配置智能体'}</span>
               <button
@@ -405,10 +411,11 @@ function AgentsTab({ face }: { face: AiopsAgentsFace }) {
               <textarea
                 value={editor.personaPrefix}
                 onChange={(e) => { setEditor({ ...editor, personaPrefix: e.target.value }) }}
-                rows={6}
+                rows={14}
                 style={{
-                  padding: '8px 10px', borderRadius: 6, border: `1px solid ${V.border}`, fontSize: 12, lineHeight: 1.6,
-                  fontFamily: V.mono, background: 'transparent', color: V.text2, resize: 'vertical',
+                  width: '100%', boxSizing: 'border-box', minHeight: 280, maxHeight: '60vh', overflowY: 'auto',
+                  padding: '10px 12px', borderRadius: 6, border: `1px solid ${V.border}`, fontSize: 13, lineHeight: 1.7,
+                  fontFamily: 'inherit', background: 'transparent', color: V.text2, resize: 'vertical',
                 }}
               />
             </label>
@@ -1564,9 +1571,7 @@ function LogsTab({ face }: { face: AiopsLogsFace }) {
 
   useEffect(() => { void runQuery(1, 'page') }, []) // 仅挂载时首查（静默，不亮查询按钮）；筛选变化由“查询”按钮触发
 
-  const [detail, setDetail] = useState<{ row: AiopsLogRow; text: string } | null>(null)
-  const [archiveBusy, setArchiveBusy] = useState(false)
-  const [archiveError, setArchiveError] = useState<string | null>(null)
+  const [detail, setDetail] = useState<AiopsLogDetail | null>(null)
 
   const downloadJson = (name: string, value: unknown): void => {
     const blob = new Blob([`${JSON.stringify(value, null, 2)}\n`], { type: 'application/json' })
@@ -1581,7 +1586,7 @@ function LogsTab({ face }: { face: AiopsLogsFace }) {
     try {
       const [, seq] = row.id.split(':')
       const result = await face.logDetail(row.sessionId, Number(seq))
-      setDetail({ row: result.row, text: JSON.stringify({ event: result.eventType, data: result.data }, null, 2) })
+      setDetail(result)
       setError(null)
     } catch (reason: unknown) {
       setError(reason instanceof Error ? reason.message : String(reason))
@@ -1596,21 +1601,6 @@ function LogsTab({ face }: { face: AiopsLogsFace }) {
       setError(null)
     } catch (reason: unknown) {
       setError(reason instanceof Error ? reason.message : String(reason))
-    }
-  }
-
-  const archiveWithRating = async (rating: 'accurate' | 'inaccurate'): Promise<void> => {
-    if (detail === null) return
-    setArchiveBusy(true)
-    setArchiveError(null)
-    try {
-      await face.archiveDiagnosis({ sessionId: SessionId(detail.row.sessionId), rating })
-      setDetail(null)
-      await runQuery(page, 'page')
-    } catch (reason: unknown) {
-      setArchiveError(reason instanceof Error ? reason.message : String(reason))
-    } finally {
-      setArchiveBusy(false)
     }
   }
 
@@ -1690,7 +1680,7 @@ function LogsTab({ face }: { face: AiopsLogsFace }) {
 
       {detail !== null && (
         <div style={{ position: 'fixed', inset: 0, background: 'rgba(15,17,21,.45)', backdropFilter: 'blur(2px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 3000 }}>
-          <div style={{ ...card, width: 620, maxWidth: '92vw', padding: '16px 18px', display: 'grid', gap: 10, boxShadow: '0 12px 40px rgba(0,0,0,.28)' }}>
+          <div style={{ ...card, width: 620, maxWidth: '92vw', maxHeight: '90vh', overflowY: 'auto', padding: '16px 18px', display: 'grid', gap: 10, boxShadow: '0 12px 40px rgba(0,0,0,.28)' }}>
             <div style={{ display: 'flex', alignItems: 'center' }}>
               <span style={{ fontSize: 14, fontWeight: 600, color: V.text }}>日志详情</span>
               <button
@@ -1705,19 +1695,28 @@ function LogsTab({ face }: { face: AiopsLogsFace }) {
               <span style={{ fontFamily: V.mono }}>{detail.row.sessionId}</span>
             </div>
             <div style={{ fontSize: 13, color: V.text, lineHeight: 1.7 }}>{detail.row.summary}</div>
-            <pre style={{
-              margin: 0, padding: '10px 12px', borderRadius: 8, border: `1px solid ${V.border}`,
-              fontSize: 12, lineHeight: 1.6, fontFamily: V.mono, color: V.text2,
-              maxHeight: 320, overflow: 'auto', whiteSpace: 'pre-wrap', wordBreak: 'break-all',
-            }}>{detail.text}</pre>
-            {archiveError !== null && <div role="alert" style={{ color: V.error, fontSize: 12.5 }}>{archiveError}</div>}
-            <div style={{ borderTop: `1px solid ${V.border}`, paddingTop: 10, display: 'grid', gap: 6 }}>
-              <div style={{ color: V.text2, fontSize: 12.5 }}>诊断评价并归档</div>
-              <div style={{ display: 'flex', gap: 8 }}>
-                <Btn disabled={archiveBusy} onClick={() => { void archiveWithRating('accurate') }}>准确，归档</Btn>
-                <Btn danger disabled={archiveBusy} onClick={() => { void archiveWithRating('inaccurate') }}>不准确，归档</Btn>
-              </div>
+            <div style={{
+              display: 'grid', gap: 7, padding: '10px 12px', borderRadius: 8, border: `1px solid ${V.border}`,
+              maxHeight: 320, overflowY: 'auto', fontSize: 13, lineHeight: 1.7,
+            }}>
+              {logDetailEntries(detail).map(entry => (
+                <div key={entry.label} style={{ display: 'grid', gridTemplateColumns: '88px minmax(0, 1fr)', gap: 12, alignItems: 'start' }}>
+                  <span style={{ color: V.text3 }}>{entry.label}</span>
+                  <span style={{
+                    color: V.text2, whiteSpace: entry.multiline === true ? 'pre-wrap' : 'normal',
+                    wordBreak: entry.multiline === true ? 'break-word' : 'normal',
+                  }}>{entry.value}</span>
+                </div>
+              ))}
             </div>
+            <details style={{ border: `1px solid ${V.border}`, borderRadius: 8, color: V.text3 }}>
+              <summary style={{ padding: '8px 12px', cursor: 'pointer', fontSize: 12.5 }}>查看原始事件数据</summary>
+              <pre style={{
+                margin: 0, padding: '10px 12px', borderTop: `1px solid ${V.border}`,
+                fontSize: 12, lineHeight: 1.6, fontFamily: V.mono, color: V.text2,
+                maxHeight: 260, overflow: 'auto', whiteSpace: 'pre-wrap', wordBreak: 'break-all',
+              }}>{JSON.stringify({ event: detail.eventType, data: detail.data }, null, 2)}</pre>
+            </details>
             <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
               <Btn onClick={() => { face.openLogSession(detail.row.sessionId) }}>打开会话轨迹</Btn>
               <Btn onClick={() => { void exportRow(detail.row) }}>导出本条</Btn>
@@ -2007,10 +2006,6 @@ function McpTab({ face }: { face: AiopsMcpFace }) {
   const [configDraft, setConfigDraft] = useState<AiopsMcpSettings>({
     registryOrigin: '', namespaceId: 'public', authToken: '', consoleOrigin: '', consoleUsername: '', consolePassword: '', autoInvoke: true,
   })
-  const [registerOpen, setRegisterOpen] = useState(false)
-  const [registerDraft, setRegisterDraft] = useState<AiopsMcpRegisterInput>({ name: '', description: '', url: '', version: '1.0.0' })
-  const [registerError, setRegisterError] = useState<string | null>(null)
-  const [registerSaving, setRegisterSaving] = useState(false)
   const [unregistering, setUnregistering] = useState<AiopsMcpServerRow | null>(null)
   const [configError, setConfigError] = useState<string | null>(null)
   const [configSaving, setConfigSaving] = useState(false)
@@ -2091,27 +2086,6 @@ function McpTab({ face }: { face: AiopsMcpFace }) {
       setConfigError(reason instanceof Error ? reason.message : String(reason))
     } finally {
       setConfigSaving(false)
-    }
-  }
-
-  const submitRegister = async () => {
-    if (registerSaving) return
-    setRegisterSaving(true)
-    setRegisterError(null)
-    try {
-      await face.registerServer({
-        name: registerDraft.name.trim(),
-        description: registerDraft.description.trim(),
-        url: registerDraft.url.trim(),
-        ...(registerDraft.version === undefined || registerDraft.version.trim() === '' ? {} : { version: registerDraft.version.trim() }),
-      })
-      setRegisterOpen(false)
-      setRegisterDraft({ name: '', description: '', url: '', version: '1.0.0' })
-      await runQuery(1)
-    } catch (reason: unknown) {
-      setRegisterError(reason instanceof Error ? reason.message : String(reason))
-    } finally {
-      setRegisterSaving(false)
     }
   }
 
@@ -2200,7 +2174,6 @@ function McpTab({ face }: { face: AiopsMcpFace }) {
             style={{ padding: '5px 10px', borderRadius: 6, border: `1px solid ${V.border}`, fontSize: 12.5, minWidth: 200, background: 'transparent', color: V.text }}
           />
           <Btn primary disabled={querying} onClick={() => { void runQuery(1) }}>{querying ? '查询中…' : '查询'}</Btn>
-          <Btn primary onClick={() => { setRegisterError(null); setRegisterOpen(true) }}>添加 MCP Server</Btn>
           <span style={{ marginLeft: 'auto' }}>
             <Btn onClick={() => { void openConfig() }}>注册中心配置</Btn>
           </span>
@@ -2208,7 +2181,7 @@ function McpTab({ face }: { face: AiopsMcpFace }) {
         {error !== null && <div style={{ fontSize: 12.5, color: V.error, marginBottom: 10 }}>{error}</div>}
         {data === undefined && error === null && <div style={{ fontSize: 12.5, color: V.text3 }}>加载中…</div>}
         {data !== undefined && data.total === 0 && (
-          <div style={{ fontSize: 12.5, color: V.text3 }}>注册中心暂无匹配 MCP Server，可点「添加 MCP Server」注册。</div>
+          <div style={{ fontSize: 12.5, color: V.text3 }}>注册中心暂无匹配 MCP Server。</div>
         )}
         {data !== undefined && data.total > 0 && (
           <div style={grid}>
@@ -2245,7 +2218,11 @@ function McpTab({ face }: { face: AiopsMcpFace }) {
         />
       </FuncCard>
       <FuncCard name="工具调用" inline>
-        <Note>运维 Copilot 与 DSH 会话统一使用此处启用的 MCP 服务。工具按当前用户权限发现；连接检测可能返回空清单。新连接在下一次创建或恢复会话时生效，断开立即禁止调用。工具参数按 JSON Schema 校验，上游核验用户权限；需要审批的操作仍由平台审批。关闭后立即断开全部连接且不允许新连接。</Note>
+        <Note>
+          运维 Copilot 与 DSH 会话统一使用此处启用的 MCP 服务。工具按当前用户权限发现；连接检测可能返回空清单。
+          新连接在下一次创建或恢复会话时生效，断开立即禁止调用。工具参数按 JSON Schema 校验，上游核验用户权限；需要审批的操作仍由平台审批。
+          关闭后立即断开全部连接且不允许新连接。
+        </Note>
         <Switch
           on={invokeOn}
           onChange={(v) => { void flipInvoke(v) }}
@@ -2328,86 +2305,40 @@ function McpTab({ face }: { face: AiopsMcpFace }) {
       )}
 
       {detail !== null && (
-        <div style={{ position: 'fixed', inset: 0, background: 'rgba(15,17,21,.45)', backdropFilter: 'blur(2px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 3000 }}>
-          <div style={{ ...card, width: 480, padding: '16px 18px', display: 'grid', gap: 10, boxShadow: '0 12px 40px rgba(0,0,0,.28)' }}>
-            <div style={{ fontSize: 14, fontWeight: 600, color: V.text }}>MCP Server 详情</div>
-            <div style={{ fontSize: 12.5, color: V.text2, lineHeight: 1.9 }}>
-              <div>名称：<span style={{ fontFamily: V.mono }}>{detail.row.name}</span></div>
-              <div>版本：{detail.row.version} · 协议：{detail.row.transport}</div>
-              <div>端点：<span style={{ fontFamily: V.mono }}>{detail.row.url || '—'}</span></div>
-              <div>管理连接：{detail.row.connected ? '已连接（工具按用户权限提供）' : '未连接'}</div>
-              <div style={{ marginTop: 6, borderTop: `1px solid ${V.border}`, paddingTop: 8 }}>{detail.row.description}</div>
-              {detail.tools.length > 0 && (
-                <div style={{ marginTop: 6, borderTop: `1px solid ${V.border}`, paddingTop: 8 }}>
-                  工具（{detail.tools.length}）：
-                  {detail.tools.map(tool => (
-                    <div key={tool.name} style={{ marginTop: 4 }}>
-                      <span style={{ fontFamily: V.mono, color: V.brand }}>{tool.name}</span>
-                      <span style={{ color: V.text3 }}> — {tool.description}</span>
-                    </div>
-                  ))}
-                </div>
-              )}
-              {detail.tools.length === 0 && !detail.row.connected && (
-                <div style={{ marginTop: 6, borderTop: `1px solid ${V.border}`, paddingTop: 8, color: V.text3 }}>动态挂载后显示实际工具清单。</div>
-              )}
-            </div>
-            <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
-              <Btn danger onClick={() => { setUnregistering(detail.row) }}>注销</Btn>
-              <Btn onClick={() => { setDetail(null) }}>关闭</Btn>
-            </div>
+        <Modal
+          open
+          title="MCP Server 详情"
+          closeLabel="关闭"
+          onClose={() => { setDetail(null) }}
+          className={css.mcpDetailDialog}
+          contentClassName={css.mcpDetailContent}
+          footer={<>
+            <Btn danger onClick={() => { setUnregistering(detail.row) }}>注销</Btn>
+            <Btn onClick={() => { setDetail(null) }}>关闭</Btn>
+          </>}
+        >
+          <div style={{ fontSize: 12.5, color: V.text2, lineHeight: 1.9 }}>
+            <div>名称：<span style={{ fontFamily: V.mono }}>{detail.row.name}</span></div>
+            <div>版本：{detail.row.version} · 协议：{detail.row.transport}</div>
+            <div>端点：<span style={{ fontFamily: V.mono }}>{detail.row.url || '—'}</span></div>
+            <div>管理连接：{detail.row.connected ? '已连接（工具按用户权限提供）' : '未连接'}</div>
+            <div style={{ marginTop: 6, borderTop: `1px solid ${V.border}`, paddingTop: 8 }}>{detail.row.description}</div>
+            {detail.tools.length > 0 && (
+              <div style={{ marginTop: 6, borderTop: `1px solid ${V.border}`, paddingTop: 8 }}>
+                工具（{detail.tools.length}）：
+                {detail.tools.map(tool => (
+                  <div key={tool.name} style={{ marginTop: 4 }}>
+                    <span style={{ fontFamily: V.mono, color: V.brand }}>{tool.name}</span>
+                    <span style={{ color: V.text3 }}> — {tool.description}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+            {detail.tools.length === 0 && !detail.row.connected && (
+              <div style={{ marginTop: 6, borderTop: `1px solid ${V.border}`, paddingTop: 8, color: V.text3 }}>动态挂载后显示实际工具清单。</div>
+            )}
           </div>
-        </div>
-      )}
-
-      {registerOpen && (
-        <div style={{ position: 'fixed', inset: 0, background: 'rgba(15,17,21,.45)', backdropFilter: 'blur(2px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 3000 }}>
-          <div style={{ ...card, width: 440, padding: '16px 18px', display: 'grid', gap: 10, boxShadow: '0 12px 40px rgba(0,0,0,.28)' }}>
-            <div style={{ fontSize: 14, fontWeight: 600, color: V.text }}>添加 MCP Server</div>
-            <label style={{ display: 'grid', gap: 4 }}>
-              <span style={{ fontSize: 12, color: V.text3 }}>名称 <Note>仅支持字母、数字、连字符和下划线，最长 32 个字符。</Note></span>
-              <input
-                value={registerDraft.name}
-                onChange={(e) => { setRegisterDraft({ ...registerDraft, name: e.target.value }) }}
-                placeholder="mcp-monitor"
-                style={{ padding: '6px 10px', borderRadius: 6, border: `1px solid ${V.border}`, fontSize: 12.5, background: 'transparent', color: V.text, fontFamily: V.mono }}
-              />
-            </label>
-            <label style={{ display: 'grid', gap: 4 }}>
-              <span style={{ fontSize: 12, color: V.text3 }}>端点 URL（streamable-http）</span>
-              <input
-                value={registerDraft.url}
-                onChange={(e) => { setRegisterDraft({ ...registerDraft, url: e.target.value }) }}
-                placeholder="http://platform.example.test:9091/mcp"
-                style={{ padding: '6px 10px', borderRadius: 6, border: `1px solid ${V.border}`, fontSize: 12.5, background: 'transparent', color: V.text, fontFamily: V.mono }}
-              />
-            </label>
-            <label style={{ display: 'grid', gap: 4 }}>
-              <span style={{ fontSize: 12, color: V.text3 }}>描述</span>
-              <input
-                value={registerDraft.description}
-                onChange={(e) => { setRegisterDraft({ ...registerDraft, description: e.target.value }) }}
-                placeholder="该 MCP Server 提供的能力说明"
-                style={{ padding: '6px 10px', borderRadius: 6, border: `1px solid ${V.border}`, fontSize: 12.5, background: 'transparent', color: V.text }}
-              />
-            </label>
-            <label style={{ display: 'grid', gap: 4 }}>
-              <span style={{ fontSize: 12, color: V.text3 }}>版本</span>
-              <input
-                value={registerDraft.version ?? ''}
-                onChange={(e) => { setRegisterDraft({ ...registerDraft, version: e.target.value }) }}
-                placeholder="1.0.0"
-                style={{ padding: '6px 10px', borderRadius: 6, border: `1px solid ${V.border}`, fontSize: 12.5, background: 'transparent', color: V.text, fontFamily: V.mono }}
-              />
-            </label>
-            <Note>注册时将自动握手端点发现并登记工具清单；对接 Token 取「注册中心配置」中的值。</Note>
-            {registerError !== null && <div style={{ fontSize: 12.5, color: V.error }}>{registerError}</div>}
-            <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
-              <Btn onClick={() => { setRegisterOpen(false) }}>取消</Btn>
-              <Btn primary disabled={registerSaving} onClick={() => { void submitRegister() }}>{registerSaving ? '注册中…' : '注册'}</Btn>
-            </div>
-          </div>
-        </div>
+        </Modal>
       )}
 
       {unregistering !== null && (
@@ -2438,7 +2369,11 @@ function formatDuration(ms: number | null): string {
 function OverviewTab({ face }: { face: AiopsLogsFace }) {
   const [data, setData] = useState<import('@deepseek-ai/dsh-aiops-log-controller/types').AiopsDiagnosisOverview | undefined>()
   const [error, setError] = useState<string | null>(null)
-  useEffect(() => { void face.diagnosisOverview().then(setData).catch((reason: unknown) => { setError(reason instanceof Error ? reason.message : String(reason)) }) }, [face])
+  useEffect(() => {
+    void face.diagnosisOverview().then(setData).catch((reason: unknown) => {
+      setError(reason instanceof Error ? reason.message : String(reason))
+    })
+  }, [face])
   if (error !== null) return <FuncCard name="诊断总览"><div style={{ color: V.error, fontSize: 13 }}>{error}</div></FuncCard>
   if (data === undefined) return <FuncCard name="诊断总览"><div style={{ color: V.text3, fontSize: 13 }}>加载中…</div></FuncCard>
   const accuracy = data.accuracyRate === null ? '—' : `${(data.accuracyRate * 100).toFixed(1)}%`
@@ -2480,12 +2415,15 @@ export function AiopsConsolePage(props: Pick<GlobalStandardProps, 'useRemoteAcce
   const canLogs = props.useRemoteAccess('aiopsLogs/query')
   const canMemory = props.useRemoteAccess('aiopsMemory/list')
   const canMcp = props.useRemoteAccess('aiopsMcp/list')
-  const permissions = { overview: canLogs, agents: canAgents, rag: canRag, skills: canSkills, logs: canLogs, memory: canMemory, mcp: canMcp }
+  const permissions = {
+    overview: canLogs, agents: canAgents, rag: canRag, skills: canSkills,
+    logs: canLogs, memory: canMemory, mcp: canMcp,
+  }
   const visibleTabs = TABS.filter(({ key }) => permissions[key])
   const activeTab = permissions[tab] ? tab : visibleTabs[0]?.key
 
   return (
-    <div style={{ padding: '20px 24px', maxWidth: 980, margin: '0 auto', color: V.text, height: '100%', overflowY: 'auto', boxSizing: 'border-box' }}>
+    <div className={css.consolePage}>
       <div style={{ marginBottom: 14 }}>
         <div style={{ fontSize: 18, fontWeight: 600 }}>{t?.('title') ?? '智能运维控制台'}</div>
       </div>
@@ -2498,7 +2436,7 @@ export function AiopsConsolePage(props: Pick<GlobalStandardProps, 'useRemoteAcce
         </FuncCard>
       ) : (
         <>
-          <div style={{ display: 'flex', gap: 4, borderBottom: `1px solid ${V.border}`, marginBottom: 16 }}>
+          <div className={css.consoleTabs}>
             {visibleTabs.map(({ key, label, Icon }) => (
               <button
                 key={key}
@@ -2517,12 +2455,12 @@ export function AiopsConsolePage(props: Pick<GlobalStandardProps, 'useRemoteAcce
             ))}
           </div>
           {activeTab === 'overview' ? <OverviewTab face={logsFace} />
-          : activeTab === 'agents' ? <AgentsTab face={agentsFace} />
-            : activeTab === 'rag' ? <RagTab face={ragFace} />
-              : activeTab === 'logs' ? <LogsTab face={logsFace} />
-                : activeTab === 'skills' ? <SkillsTab face={skillsFace} />
-                  : activeTab === 'mcp' ? <McpTab face={mcpFace} />
-                    : <MemoryTab face={memoryFace} />}
+            : activeTab === 'agents' ? <AgentsTab face={agentsFace} />
+              : activeTab === 'rag' ? <RagTab face={ragFace} />
+                : activeTab === 'logs' ? <LogsTab face={logsFace} />
+                  : activeTab === 'skills' ? <SkillsTab face={skillsFace} />
+                    : activeTab === 'mcp' ? <McpTab face={mcpFace} />
+                      : <MemoryTab face={memoryFace} />}
         </>
       )}
     </div>

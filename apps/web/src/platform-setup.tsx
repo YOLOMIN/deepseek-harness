@@ -81,7 +81,7 @@ function PlatformSetup() {
   }
 
   return <main className="setup-page">
-    <header><a href="/" target="_top">DSH</a><nav aria-label="公共导航"><a href="/" target="_top">返回首页</a><a href="/api-docs" target="_top">对外 API 说明</a></nav></header>
+    <header><a href="/" target="_top">DSH</a><nav aria-label="公共导航"><a href="/" target="_top">返回首页</a></nav></header>
     <section className="setup-content">
       <h1>平台对接配置</h1>
       <p className="intro">首次接入不依赖平台登录。配置修改需要 DSH 部署管理员认证。</p>

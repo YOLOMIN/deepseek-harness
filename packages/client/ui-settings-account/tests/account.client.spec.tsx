@@ -269,7 +269,6 @@ it('does not treat an unverified local login reply as a DSH identity', async () 
   fireEvent.click(screen.getByRole('menuitem', { name: en.signIn }))
   fireEvent.click(screen.getByRole('menuitem', { name: en.platformSignIn }))
   const dialog = screen.getByRole('dialog', { name: en.platformSignIn })
-  fireEvent.change(within(dialog).getByRole('combobox', { name: en.platformProvider }), { target: { value: 'second' } })
   fireEvent.change(within(dialog).getByRole('textbox', { name: en.platformUsername }), { target: { value: 'operator' } })
   fireEvent.change(within(dialog).getByLabelText(en.platformPassword), { target: { value: 'secret' } })
   await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: en.signIn })) })
@@ -337,7 +336,9 @@ it('reports a failed start in the login dialog, not as a sidebar alert', async (
     snapshot = { ...snapshot, loginVisible: true, loginFailed: true }
     return Promise.reject(new Error('account start failed'))
   })
-  const view = render(<AccountMenu renderSlot={() => null} {...({} as GlobalStandardProps)} {...operations} settingsOpen={false} start={start}
+  const view = render(<AccountMenu
+    renderSlot={() => null} {...({} as GlobalStandardProps)} {...operations}
+    settingsOpen={false} start={start}
     useAccount={selector => selector(snapshot)} useTheme={selector => selector(operations.hooks.theme.getSnapshot())}
     usePlatforms={selector => selector(operations.hooks.platforms.getSnapshot())}
     wide openOnboarding={() => {}} openSettings={() => {}}
@@ -718,7 +719,9 @@ it('dismisses a collapsed menu and hands its login dialog to the API-key onboard
   const { AccountMenu } = await import('../src/client/AccountMenu.tsx')
   const openOnboarding = vi.fn()
   let snapshot = operations.hooks.account.getSnapshot()
-  const props = { renderSlot: () => null, ...({} as GlobalStandardProps), ...operations, wide: false, settingsOpen: false, openSettings: vi.fn(), openOnboarding,
+  const props = {
+    renderSlot: () => null, ...({} as GlobalStandardProps), ...operations,
+    wide: false, settingsOpen: false, openSettings: vi.fn(), openOnboarding,
     useAccount: <T,>(select: (value: AccountSnapshot) => T) => select(snapshot),
     useTheme: <T,>(select: (value: ThemeSnapshot) => T) => select(operations.hooks.theme.getSnapshot()),
     usePlatforms: <T,>(select: (value: ReturnType<typeof operations.hooks.platforms.getSnapshot>) => T) =>
@@ -871,7 +874,7 @@ it.each(['desktopOnboardingVisible', 'onboarding'] as const)('defers bonus displ
   expect(screen.getByText(notice.message)).toBeTruthy()
 })
 
- it('ignores forged local platform identity events', async () => {
+it('ignores forged local platform identity events', async () => {
   const operations = operationsOf({ status: 'signed-out', attempt: null })
   render(await accountMenu(operations, () => operations.hooks.account.getSnapshot(), false))
   await act(async () => {})

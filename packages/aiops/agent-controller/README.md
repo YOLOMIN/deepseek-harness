@@ -49,4 +49,4 @@ The registry file is the single writer-owned source of truth for dynamic agents,
 
 ## Ownership and setup
 
-The diagnosis entry owns native diagnosis persona, delegated execution lifecycle and durable session ownership. Gateway is a consumer, not the owner of Agent business rules. Existing ownership files and session identifiers remain unchanged.
+The diagnosis entry owns native diagnosis persona, delegated execution lifecycle and durable session ownership. Gateway is a consumer, not the owner of Agent business rules. Existing ownership files and session identifiers remain unchanged. The `allowLocal` callback distinguishes mapped DSH-local owners for Gateway-managed local delegation; unmapped owners still require fresh verified platform delegation.

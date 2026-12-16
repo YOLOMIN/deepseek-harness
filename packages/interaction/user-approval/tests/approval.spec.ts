@@ -518,3 +518,33 @@ describe('approval policy (the approval/policy fold)', () => {
     expect(await contextFor()).toBeUndefined()
   })
 })
+
+
+describe('ApprovalService.respond', () => {
+  it('settles the existing request once and preserves its audit outcome', async () => {
+    const ctx = await mounted()
+    const { agent, appended } = fakeAgent()
+    const answer = Promise.withResolvers<ApprovalOutcome>()
+    let answerSignal: AbortSignal | undefined
+    ctx.on('approval/request', (request) => {
+      answerSignal = request.signal
+      return answer.promise
+    })
+    const callId = ToolCallId('external-solution')
+    const pending = ctx.approval.request(requestOf(agent, { callId }))
+    await vi.waitFor(() => expect(appended).toHaveLength(1))
+    const respond = Reflect.get(ctx.approval, 'respond') as (
+      id: typeof callId,
+      outcome: 'allowed-once' | 'rejected',
+    ) => boolean
+    expect(respond).toBeTypeOf('function')
+    expect(respond.call(ctx.approval, callId, 'allowed-once')).toBe(true)
+    await expect(pending).resolves.toBe('allowed-once')
+    expect(answerSignal?.aborted).toBe(true)
+    expect(respond.call(ctx.approval, callId, 'rejected')).toBe(false)
+    answer.resolve('rejected')
+    expect(appended.map(event => event.type)).toEqual(['approval/asked', 'approval/decided'])
+    expect(appended[1]?.data).toMatchObject({ outcome: 'allowed-once' })
+    await ctx.fiber.dispose()
+  })
+})

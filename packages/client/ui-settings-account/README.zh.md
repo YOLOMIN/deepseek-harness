@@ -1,5 +1,5 @@
 ---
-description: "设置中的账号页面显示 DeepSeek 登录状态，并提供浏览器授权和取消；侧边栏账号菜单提供相互独立的 DeepSeek 与运维平台登录和退出操作。"
+description: "设置中的账号页面显示 DeepSeek 登录状态，并提供浏览器授权和取消；侧边栏账号菜单提供相互独立的 DeepSeek 与 DSH 本地账户登录和退出操作。"
 kind: "package-reference"
 ---
 
@@ -13,7 +13,7 @@ kind: "package-reference"
 
 ## 概述
 
-设置中的账号页面显示 DeepSeek 登录状态，并提供浏览器登录和取消；侧边栏账号菜单提供相互独立的 DeepSeek 与运维平台登录和退出操作。Desktop 用户还会进入可恢复的引导，了解账号额度并选择展示偏好。
+设置中的账号页面显示 DeepSeek 登录状态，并提供浏览器登录和取消；侧边栏账号菜单提供相互独立的 DeepSeek 与 DSH 本地账户登录和退出操作。Desktop 用户还会进入可恢复的引导，了解账号额度并选择展示偏好。
 
 登录弹窗仅对 `no-response` 失败提示检查网络。HTTP、业务、响应校验、存储和账号状态流失败仍显示通用重试提示。
 

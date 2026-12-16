@@ -458,6 +458,8 @@ export const LINK_MAP: Readonly<Record<string, string>> = {
   FileUploadValue: 'attachment.md',
   SessionStartSource: 'core.md',
   ToolCallId: 'core.md',
+  LogicalProjectionResult: 'session-query.md',
+  LogicalSessionSource: 'session-query.md',
   SessionLogSnapshot: 'session-query.md',
   SessionSurfaceSnapshot: 'session-query.md',
   ApprovalOutcome: 'approval.md',

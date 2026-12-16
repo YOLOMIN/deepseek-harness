@@ -96,23 +96,26 @@ export class AiopsLogController extends TypertRemoteService {
     const names = await this.agentNames()
     // 不按 header 预筛：空白会话经 agent-preset/selected 事件后才归属预设，header 可能为空。
     const candidates = (await this.ctx.sessionQuery.listSessions()).slice(0, this.config.maxSessions)
-    // 并行读取：串行解压+回放校验会随会话数线性放大首查耗时；读失败的会话跳过而非拖垮整页
-    const snapshots = await Promise.all(candidates.map(async (record) => {
-      try {
-        return { record, snapshot: await this.ctx.sessionQuery.readSession(record.header.id) }
-      } catch (error: unknown) {
-        this.ctx.logger.warn(`aiops-logs: session ${record.header.id} unreadable, skipped: ${error instanceof Error ? error.message : String(error)}`)
-        return undefined
-      }
-    }))
+    const projections = await this.ctx.sessionQuery.projectSessions(
+      candidates.map(record => record.header.id),
+      (source) => {
+        const preset = effectiveAgentPreset(source.header.agentPreset, source.events)
+        if (preset === undefined || !presets.has(preset)) return []
+        return sessionToLogRows(source.header.id, source.events).map(projection => ({
+          draft: projection.row,
+          search: projection.search,
+          agentId: preset,
+        }))
+      },
+    )
     const rows: Array<{ draft: AiopsLogRowDraft; search: string; agentId: string }> = []
-    for (const entry of snapshots) {
-      if (entry === undefined) continue
-      const preset = effectiveAgentPreset(entry.record.header.agentPreset, entry.snapshot.events)
-      if (preset === undefined || !presets.has(preset)) continue
-      for (const projection of sessionToLogRows(entry.record.header.id, entry.snapshot.events)) {
-        rows.push({ draft: projection.row, search: projection.search, agentId: preset })
+    for (const result of projections) {
+      if (result.status === 'rejected') {
+        const reason = result.reason
+        this.ctx.logger.warn(`aiops-logs: session ${result.sessionId} unreadable, skipped: ${reason instanceof Error ? reason.message : String(reason)}`)
+        continue
       }
+      rows.push(...result.value)
     }
     const keyword = parsed.data.keyword?.toLowerCase()
     const filtered = rows
@@ -182,7 +185,7 @@ export class AiopsLogController extends TypertRemoteService {
   async evaluate(input: AiopsDiagnosisEvaluationRequest): Promise<{ evaluated: true; evaluatedAt: number }> {
     const parsed = evaluationSchema.safeParse(input)
     if (!parsed.success) throw invalid('input', 'Invalid diagnosis evaluation')
-    return this.writeDiagnosis(input.sessionId, async session => {
+    return this.writeDiagnosis(input.sessionId, async (session) => {
       const evaluatedAt = Date.now()
       session.append('aiops/diagnosis-evaluation', {
         rating: parsed.data.rating, evaluatedAt,
@@ -202,7 +205,7 @@ export class AiopsLogController extends TypertRemoteService {
     const parsed = evaluationSchema.safeParse(input)
     if (!parsed.success) throw invalid('input', 'Invalid diagnosis evaluation')
     if (input.stopActivity === true) throw invalid('stopActivity', 'Stop the diagnosis before evaluating and archiving it')
-    return this.writeDiagnosis(input.sessionId, async session => {
+    return this.writeDiagnosis(input.sessionId, async (session) => {
       if (this.ctx.workspaceRegistry.archivedSessionIds.includes(session.id)) {
         const previous = session.snapshotEvents().findLast(event => event.type === 'aiops/diagnosis-archived')
         if (previous?.type === 'aiops/diagnosis-archived') return { archived: true, archivedAt: previous.data.archivedAt }
@@ -242,7 +245,8 @@ export class AiopsLogController extends TypertRemoteService {
   @Remote('overview')
   async overview(): Promise<AiopsDiagnosisOverview> {
     const presets = new Set([...await this.ctx.aiopsAgentController.managedPresetIds(), ...this.config.innerPresetIds])
-    const candidates = await this.ctx.sessionQuery.listSessions()
+    const archivedIds = new Set(this.ctx.workspaceRegistry.archivedSessionIds)
+    const candidates = (await this.ctx.sessionQuery.listSessions()).filter(record => archivedIds.has(record.header.id))
     const snapshots = await Promise.all(candidates.map(async (record) => {
       try { return { record, snapshot: await this.ctx.sessionQuery.readSession(record.header.id) } } catch { return undefined }
     }))
@@ -276,7 +280,11 @@ export class AiopsLogController extends TypertRemoteService {
         durationCount++
       }
     }
-    return { archivedSessions, evaluatedSessions, accurateSessions, averageDurationMs: durationCount === 0 ? null : Math.round(durationTotal / durationCount), accuracyRate: evaluatedSessions === 0 ? null : accurateSessions / evaluatedSessions }
+    return {
+      archivedSessions, evaluatedSessions, accurateSessions,
+      averageDurationMs: durationCount === 0 ? null : Math.round(durationTotal / durationCount),
+      accuracyRate: evaluatedSessions === 0 ? null : accurateSessions / evaluatedSessions,
+    }
   }
 
 

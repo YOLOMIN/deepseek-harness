@@ -24,7 +24,7 @@ async function freePort() {
 }
 const webPort = await freePort()
 const gatewayPort = await freePort()
-const env = { PATH: '/usr/bin:/bin', HOME: home, LANG: 'C.UTF-8', DSH_HOME: join(home, 'data'), DSH_CONFIG_DIR: join(release, 'config'), DSH_HOST: '127.0.0.1', DSH_PORT: String(webPort), DSH_GATEWAY_HOST: '127.0.0.1', DSH_GATEWAY_PORT: String(gatewayPort), DSH_PLATFORM_ORIGIN: upstreamOrigin, DSH_CONSOLE_ORIGIN: `http://127.0.0.1:${webPort}`, DSH_REGISTRY_ORIGIN: upstreamOrigin, DSH_RAG_ORIGIN: upstreamOrigin, DSH_RAG_AUTH_ORIGIN: upstreamOrigin, DSH_RAG_USERNAME: 'offline-probe', DSH_RAG_PASSWORD: 'offline-probe', DSH_TELEMETRY_DISABLED: '1', DSH_GATEWAY_AUTH_TOKENS: 'offline-smoke-only-token', DSH_PLATFORM_SERVICE_TOKEN: 'offline-smoke-platform-token' }
+const env = { PATH: '/usr/bin:/bin', HOME: home, LANG: 'C.UTF-8', DSH_HOME: join(home, 'data'), DSH_CONFIG_DIR: join(release, 'config'), DSH_HOST: '127.0.0.1', DSH_PORT: String(webPort), DSH_GATEWAY_HOST: '127.0.0.1', DSH_GATEWAY_PORT: String(gatewayPort), DSH_IDENTITY_MODE: 'endpoint', DSH_PLATFORM_ORIGIN: upstreamOrigin, DSH_CONSOLE_ORIGIN: `http://127.0.0.1:${webPort}`, DSH_REGISTRY_ORIGIN: upstreamOrigin, DSH_RAG_ORIGIN: upstreamOrigin, DSH_RAG_AUTH_ORIGIN: upstreamOrigin, DSH_RAG_USERNAME: 'offline-probe', DSH_RAG_PASSWORD: 'offline-probe', DSH_TELEMETRY_DISABLED: '1', DSH_GATEWAY_AUTH_TOKENS: 'offline-smoke-only-token', DSH_PLATFORM_SERVICE_TOKEN: 'offline-smoke-platform-token', DSH_USER_SUBJECT_KEY: '1'.repeat(64) }
 const child = spawn(join(release, 'bin/dsh'), [], { env, stdio: ['ignore', 'pipe', 'pipe'] })
 let output = ''
 let failedSpawn
@@ -48,11 +48,12 @@ try {
   if (!ready) throw new Error(`Startup timeout: ${output}`)
   const response = await fetch(`http://127.0.0.1:${webPort}/`)
   if (response.status !== 200 || !(await response.text()).includes('__DSH_PUBLIC_SHELL__')) throw new Error('Anonymous public entry failed')
-  for (const path of ['/api-docs', '/platform-setup', '/platform-setup.html']) {
+  for (const path of ['/platform-setup', '/platform-setup.html']) {
     if ((await fetch(`http://127.0.0.1:${webPort}${path}`)).status !== 200) throw new Error(`Public page unavailable: ${path}`)
   }
-  const catalog = await (await fetch(`http://127.0.0.1:${webPort}/api-docs/catalog`)).json()
-  if (!catalog.entries.length || catalog.entries.some(entry => entry.group !== 'gateway')) throw new Error('Unexpected native API details in public catalog')
+  for (const path of ['/api-docs', '/api-docs/catalog']) {
+    if ((await fetch(`http://127.0.0.1:${webPort}${path}`)).status !== 404) throw new Error(`Removed public documentation route is available: ${path}`)
+  }
   if ((await fetch(`http://127.0.0.1:${webPort}/platform-setup/config`)).status !== 401) throw new Error('Anonymous configuration exposed')
   const denied = await fetch(`http://127.0.0.1:${gatewayPort}/api/aiops/sessions`)
   if (denied.status !== 401) throw new Error(`Unauthenticated Gateway returned ${denied.status}, expected 401`)
@@ -70,12 +71,12 @@ try {
     method: 'POST', headers: { Cookie: ownerCookie, Origin: webOrigin, 'Content-Type': 'application/json' },
     body: JSON.stringify({ revision: configuration.revision, defaultPlatformId: 'smoke-platform',
       operationsPlatformsJson: JSON.stringify([{ id: 'smoke-platform', name: 'Offline test platform',
-        loginUrl: `${upstreamOrigin}/api/aiops/login`, ticketLoginUrl: '', healthUrl: `${upstreamOrigin}/api/aiops/health` }]) }),
+        loginUrl: `${upstreamOrigin}/api/aiops/login`, authToken: 'offline-smoke-platform-token', ticketLoginUrl: '', healthUrl: `${upstreamOrigin}/api/aiops/health` }]) }),
   })
   if (configured.status !== 200) throw new Error('Platform configuration setup failed')
   const admitted = await fetch(`http://127.0.0.1:${gatewayPort}/api/aiops/sessions`, { headers: { Authorization: 'Bearer offline-smoke-only-token', 'X-SCMMS-User': 'offline-smoke-user' } })
   const history = await admitted.json()
-  if (admitted.status !== 200 || history.status !== 0 || !Array.isArray(history.data) || history.data.length !== 0) throw new Error('Authenticated Gateway did not return isolated empty history')
+  if (admitted.status !== 200 || history.status !== 0 || !Array.isArray(history.data) || history.data.length !== 0) throw new Error(`Authenticated Gateway did not return isolated empty history: HTTP ${admitted.status} ${JSON.stringify(history)}`)
   const issued = await fetch(`http://127.0.0.1:${gatewayPort}/api/aiops/browser-session`, {
     method: 'POST', headers: { Authorization: 'Bearer offline-smoke-only-token', 'X-SCMMS-User': 'offline-smoke-user', 'Content-Type': 'application/json' }, body: '{}',
   })

@@ -6,6 +6,7 @@ import type { SseEvent } from './sse-event.ts';
 /** One adapter belongs to one admitted turn, never to a shared Host or user pool. */
 export class NativeTurnStream {
   private readonly calls = new Map<string, string>();
+  private readonly callArguments = new Map<string, string>();
   private readonly solutions = new Set<string>();
   private readonly attempts = new Map<string, {
     revision: number
@@ -66,7 +67,26 @@ export class NativeTurnStream {
    * @returns platform frames; cancellation and failure never fabricate success.
    */
   event(event: SessionEvent): SseEvent[] {
-    if (this.settled || !('turn' in event.data) || event.data.turn !== this.turn) {
+    if (this.settled) {
+      return [];
+    }
+    if (event.type === 'approval/asked') {
+      const callId = event.data.callId;
+      if (callId === undefined || !this.calls.has(callId)) {
+        return [];
+      }
+      return [{
+        event: 'permission',
+        data: {
+          requestId: callId,
+          tool: event.data.toolName,
+          kind: '执行确认',
+          input: this.callArguments.get(callId) ?? '',
+          reason: event.data.reason ?? '',
+        },
+      }];
+    }
+    if (!('turn' in event.data) || event.data.turn !== this.turn) {
       return [];
     }
     switch (event.type) {
@@ -82,6 +102,7 @@ export class NativeTurnStream {
         return [];
       case 'tool/call':
         this.calls.set(event.data.callId, event.data.name);
+        this.callArguments.set(event.data.callId, event.data.arguments);
         return [
           {
             event: 'tool',
@@ -95,6 +116,7 @@ export class NativeTurnStream {
           return [];
         }
         this.calls.delete(message.toolCallId);
+        this.callArguments.delete(message.toolCallId);
         const frames: SseEvent[] = [
           {
             event: 'tool',

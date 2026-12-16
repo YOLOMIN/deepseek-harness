@@ -1,9 +1,6 @@
 import { installNativePersona, OPERATIONS_PERSONA } from '@deepseek-ai/dsh-aiops-agent-controller/diagnosis';
 import { renderPrompt } from '@deepseek-ai/dsh-system-prompt';
-import { NativeReceipts } from '../../src/solution-integration/receipt-store.ts';
-import { pushSolution } from '../../src/solutions.ts';
 import { LlmAdapter, type StreamChunk } from '@deepseek-ai/dsh-llm';
-import { NativeSolutions } from '../../src/solution-integration/completion-forwarder.ts';
 import { readNativeHistory } from '../../src/session-adapter/history-projection.ts';
 import type { Context } from '@deepseek-ai/cordis';
 import type {} from '@deepseek-ai/dsh-api-session-controller';
@@ -20,10 +17,7 @@ import { NativeSessionOwnership } from '@deepseek-ai/dsh-aiops-agent-controller/
 import { installNativeSessionExecution } from '@deepseek-ai/dsh-aiops-agent-controller/diagnosis';
 const plan = [
   '# Inspect node pressure',
-  'Approval is required before executing this read-only check.',
-  '```json',
-  '[{"node":"node-1","cmd":"uptime"}]',
-  '```',
+  'Use the approved platform tools and verify their returned results.',
 ].join(
   String.fromCharCode(10),
 );
@@ -59,12 +53,6 @@ export async function apply(ctx: Context): Promise<void> {
   if (success) {
     ctx.llm.registerAdapter(['native-success-probe'], new SuccessfulDiagnosisAdapter());
   }
-  const receiptsPath = join(home, 'receipts.json');
-  const receipts = await NativeReceipts.open(receiptsPath);
-  const solutionRequests: Array<{
-    user: string | string[] | undefined
-    body: Record<string, unknown>
-  }> = [];
   const workspace = await ctx.workspaceRegistry.create(home);
   const owners = await NativeSessionOwnership.open(join(home, 'gateway-owners.json'));
   const logins = new Map<number, AbortController>([
@@ -110,23 +98,6 @@ export async function apply(ctx: Context): Promise<void> {
         const chunks: Buffer[] = [];
         for await (const chunk of req as AsyncIterable<Buffer>) {
           chunks.push(Buffer.from(chunk));
-        }
-        if (req.url === '/solutions') {
-          if (req.headers.authorization !== 'Bearer service-probe'
-            || req.headers['x-scmms-user'] !== 'user-7') {
-            res.writeHead(403).end();
-            return;
-          }
-          solutionRequests.push(
-            {
-              user: req.headers['x-scmms-user'],
-              body: JSON.parse(Buffer.concat(chunks).toString()) as Record<string, unknown>,
-            },
-          );
-          res.writeHead(200, { 'Content-Type': 'application/json' }).end(
-            JSON.stringify({ status: 0, data: { id: 'success-plan-1' } }),
-          );
-          return;
         }
         const rpc = JSON.parse(Buffer.concat(chunks) .toString()) as {
           id?: number
@@ -246,30 +217,11 @@ export async function apply(ctx: Context): Promise<void> {
   }
   await controller.restoreConnections();
   const allowsManagedTool = (name: string): boolean => controller.allowsTool(name);
-  let pushedNative = 0;
-  const nativeSolutions = new NativeSolutions(
-    async (delegation, input) => {
-      pushedNative += 1;
-      return pushSolution(
-        {
-          platformOrigin,
-          solutionsPath: '/solutions',
-          serviceToken: 'service-probe',
-          externalUser: delegation.token,
-          timeoutMs: 2000,
-          signal: delegation.signal,
-        },
-        input,
-      );
-    },
-    (uid, id, turn, result) => receipts.save(uid, id, turn, result),
-  );
   installNativeSessionExecution(
     ctx,
     {
-      configured: (agentCtx, agent, delegation) => {
+      configured: (agentCtx, agent) => {
         installNativePersona(agentCtx, agent, [], allowsManagedTool);
-        nativeSolutions.attach(agentCtx, agent, delegation);
       },
       owners,
       workspaceId: workspace.id,
@@ -352,7 +304,6 @@ export async function apply(ctx: Context): Promise<void> {
           owners,
           message: 'inspect pressure',
           signal: new AbortController().signal,
-          completion: (id, request) => nativeSolutions.result(id, request),
           send: frame => frames.push(frame),
         },
       );
@@ -366,48 +317,20 @@ export async function apply(ctx: Context): Promise<void> {
       if (frames[0]?.event !== 'session'
         || frames.filter(frame => frame.event === 'final').length !== 1
         || frames.find(frame => frame.event === 'final')?.data.text !== plan
-        || frames.filter(
-          frame => frame.event === 'solution' && frame.data.id === 'success-plan-1'
-            && frame.data.pushed === true,
-        ).length !== 1
         || frames.some(frame => frame.event === 'error')) {
         throw new Error(`successful native stream invalid: ${JSON.stringify(frames)}`);
       }
-      if (pushedNative !== 1 || solutionRequests.length !== 1
-        || solutionRequests[0]?.body.sessionId !== id
-        || solutionRequests[0]?.body.question !== 'inspect pressure'
-        || JSON.stringify(solutionRequests[0]?.body.tools) !== '[{"node":"node-1","cmd":"uptime"}]'
-        || JSON.stringify(solutionRequests[0]?.body).includes('user-7')) {
-        throw new Error('successful native push duplicated or lost attribution');
-      }
-      const restored = await NativeReceipts.open(receiptsPath);
-      const history = await readNativeHistory(
-        ctx,
-        peer(7),
-        id,
-        turn => restored.get(7, id, turn),
-      );
-      if (history.active || history.durationMs === null || history.conclusion !== plan
-        || history.messages.find(
-          message => message.who === 'agent',
-        )?.solution?.id !== 'success-plan-1') {
-        throw new Error(
-          `successful history lost answer, duration or durable receipt: ${JSON.stringify(history)}`,
-        );
-      }
-      if (history.messages.some(
-        message => message.who === 'agent' && message.solution !== undefined
-          && message.solutions?.length !== 1,
-      )) {
-        throw new Error('successful receipt array missing');
+      const history = await readNativeHistory(ctx, peer(7), id);
+      if (history.active || history.durationMs === null || history.conclusion !== plan) {
+        throw new Error(`successful history lost answer or duration: ${JSON.stringify(history)}`);
       }
       let denied = false;
       try {
-        await readNativeHistory(ctx, peer(8), id, turn => restored.get(8, id, turn));
+        await readNativeHistory(ctx, peer(8), id);
       } catch {
         denied = true;
       }
-      if (!denied || restored.get(8, id, 1) !== undefined || solutionRequests.length !== 1) {
+      if (!denied) {
         throw new Error('successful history crossed ownership');
       }
       for (let round = 2; round <= 3; round += 1) {
@@ -768,9 +691,6 @@ export async function apply(ctx: Context): Promise<void> {
         )
         || requests.some(request => request.authorization !== 'Bearer service-probe'))) {
       throw new Error('MCP user header missing');
-    }
-    if (!success && pushedNative !== 0) {
-      throw new Error('blocked runtime pushed a solution');
     }
     if (!success) {
       await controller.disconnect({ name: 'scheduler-tools' });

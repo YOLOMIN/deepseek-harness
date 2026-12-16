@@ -1,12 +1,12 @@
-import { installNativePersona, NativeSessionOwnership, installNativeSessionExecution } from '@deepseek-ai/dsh-aiops-agent-controller/diagnosis';
+import { bindNativeDelegation, installNativePersona, NativeSessionOwnership, installNativeSessionExecution } from '@deepseek-ai/dsh-aiops-agent-controller/diagnosis';
 import type {} from '@deepseek-ai/dsh-aiops-agent-controller';
 import { BrowserIntegration } from './browser-auth/platform-browser-session.ts';
-import { NativeReceipts } from './solution-integration/receipt-store.ts';
-import { NativeSolutions } from './solution-integration/completion-forwarder.ts';
-import { readNativeHistory } from './session-adapter/history-projection.ts';
+import { readNativeEvents, readNativeHistory } from './session-adapter/history-projection.ts';
+import { projectApprovalEvents, type ApprovalProjection } from './approval-integration/event-projection.ts';
 import { runNativeChat } from './session-adapter/chat-handler.ts';
 import { configuredPlatform, PlatformWorkspaceLifecycle } from './platform-workspace.ts';
-import { pushSolution } from './solutions.ts';
+import { ToolCallId } from '@deepseek-ai/dsh-llm/brand';
+import type {} from '@deepseek-ai/dsh-user-approval';
 import type {} from '@deepseek-ai/dsh-api-gateway';
 import type {} from '@deepseek-ai/dsh-api-remote-access';
 import type {} from '@deepseek-ai/dsh-api-session-controller';
@@ -25,10 +25,8 @@ import type {} from '@deepseek-ai/dsh-aiops-mcp-controller';
 import { readLegacyHistory } from './legacy-history.ts';
 import type { SseEvent } from './session-adapter/sse-event.ts';
 import { authorizeGatewayRequest, externalUserFromBody } from './gateway-auth.ts';
-import { ExternalUserIds, hasValidSubjectKey, probePlatformSubject, resolveExternalIdentity, sealExternalSubject } from './external-identity.ts';
+import { createLocalSolutionDelegation, ExternalUserIds, hasValidSubjectKey, resolveExternalIdentity } from './external-identity.ts';
 import { UserSessionLifecycle } from './user-session-lifecycle.ts';
-
-export { parseExecActions, shouldPushSolution } from './solutions.ts';
 
 /** Deployment choices for the platform integration routes. */
 export interface Config {
@@ -42,24 +40,22 @@ export interface Config {
   userSubjectKey: string
   /** Platform login names granted DSH console management in mcp mode. */
   consoleAdminUsers: string[]
+  /** Explicit DSH-local username to platform login mapping for approved execution. */
+  localPlatformUsers: Record<string, string>
   browserTarget: string
-  /** Base origin of the integrated platform, used by the health probe. Required per deployment. */
+  /** Base origin of the integrated platform. Required per deployment. */
   platformOrigin: string
-  /** Platform health endpoint path, appended to platformOrigin. */
+  /** Upstream health endpoint used by the browser platform health probe. */
   healthPath: string
-  /** Platform solutions endpoint path receiving pushed plans, appended to platformOrigin. */
-  solutionsPath: string
   /** Workspace used by native diagnosis sessions. */
   sessionCwd: string
   /** Persistent transcript path used for Copilot history replay. */
   historyPath: string
   /** Copilot 会话的沙箱模式：read-only 时写操作需人工确认后沙箱升级执行。 */
   sandboxMode: 'read-only' | 'workspace-write' | 'danger-full-access'
-  /** Bearer token for the platform solutions API; empty disables the solution push. */
+  /** Bearer token for the platform MCP API. */
   platformBearerToken: string
-  /** Solution push deadline in milliseconds; the platform host answers slowly under load. */
-  solutionPushTimeoutMs: number
-  /** Upstream health-check deadline in milliseconds. */
+  /** Upstream request deadline in milliseconds. */
   requestTimeoutMs: number
   /** Static Bearer tokens accepted from every integrated platform caller. */
   gatewayAuthTokens: string[]
@@ -77,10 +73,10 @@ export const Config = z.object(
     platformMcpPath: z.string().min(1).default('/mcp'),
     userSubjectKey: z.string().default(''),
     consoleAdminUsers: z.array(z.string().min(1)).default([]),
+    localPlatformUsers: z.dict(String).default({}),
     browserTarget: z.string().default(''),
     platformOrigin: z.string().pattern(/^https?:\/\/[^\s]+$/u),
     healthPath: z.string().min(1).default('/api/aiops/health'),
-    solutionsPath: z.string().min(1).default('/api/aiops/solutions'),
     sessionCwd: z.string().min(1).default(process.cwd()),
     historyPath: z.string().min(1).default('.aiops-copilot-history.json'),
     sandboxMode: z.union(['read-only', 'workspace-write', 'danger-full-access'])
@@ -88,7 +84,6 @@ export const Config = z.object(
         'workspace-write',
       ),
     platformBearerToken: z.string().default(''),
-    solutionPushTimeoutMs: z.number().min(1000).max(120_000).default(60_000),
     requestTimeoutMs: z.number().min(1).max(120_000).default(3_000),
     gatewayUserIdleTimeoutMs: z.number() .min(60_000) .max(7 * 24 * 60 * 60_000)
       .default(
@@ -121,13 +116,14 @@ export const inject = [
   'tools',
   'agents',
   'typertGateway',
+  'approval',
   'aiopsMcpController',
 ];
 
 function cors(res: ServerResponse): void {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'POST, GET, DELETE, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-SCMMS-User');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, user, X-SCMMS-User');
   res.setHeader('Access-Control-Allow-Private-Network', 'true');
 }
 
@@ -173,6 +169,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
 
   interface UserPool {
     uid: number
+    username: string
     token: string
     externalUser: string
     peer?: PeerScope
@@ -199,6 +196,19 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     },
   );
   const requestUser = new AsyncLocalStorage<UserPool & { readonly peer: PeerScope }>();
+  const localSolutionUser = new AsyncLocalStorage<string>();
+  ctx.on('api-session/creating', ({ invocation }, next) => {
+    const principal = invocation.peer.principal;
+    return principal.kind === 'owner' && principal.username !== undefined
+      ? localSolutionUser.run(principal.username, next)
+      : next();
+  });
+  ctx.on('api-session/prompting', ({ invocation }, next) => {
+    const principal = invocation.peer.principal;
+    return principal.kind === 'owner' && principal.username !== undefined
+      ? localSolutionUser.run(principal.username, next)
+      : next();
+  });
 
   function current(): UserPool & { readonly peer: PeerScope; readonly external: boolean } {
     const value = requestUser.getStore();
@@ -270,14 +280,13 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     const peer = ctx.connection.createPeer(
       { principal: { kind: 'platform-user', uid }, interactions: 'none' },
     );
-    const user: UserPool = { uid, token: subject, externalUser: subject, peer };
+    const user: UserPool = {
+      uid, username: verified.username, token: subject, externalUser: subject, peer,
+    };
     externalUsers.set(subject, user);
     ctx.remoteAccess.invalidate();
     return user;
   }
-  const nativeReceipts = await NativeReceipts.open(
-    join(dirname(resolve(config.historyPath)), 'native-solution-receipts.json'),
-  );
   const nativeOwners = await NativeSessionOwnership.open(
     join(dirname(resolve(config.historyPath)), 'native-session-owners.json'),
   );
@@ -342,27 +351,27 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   async function syncPlatformIntegration(): Promise<void> {
     const descriptor = ctx.get('settings')?.describe().find(row => row.ns === 'ui-settings-account');
     const value = descriptor?.value;
-    if (typeof value !== 'object' || value === null) return;
+    if (typeof value !== 'object' || value === null) {return;}
     const encoded: unknown = Reflect.get(value, 'operationsPlatformsJson');
     const defaultId: unknown = Reflect.get(value, 'defaultPlatformId');
-    if (typeof encoded !== 'string') return;
+    if (typeof encoded !== 'string') {return;}
     const parsed: unknown = JSON.parse(encoded);
-    if (!Array.isArray(parsed)) throw new Error('Platform integration list must be an array');
+    if (!Array.isArray(parsed)) {throw new Error('Platform integration list must be an array');}
     const selected = parsed.find(item => typeof item === 'object' && item !== null
       && Reflect.get(item, 'id') === defaultId) ?? parsed[0];
-    if (typeof selected !== 'object' || selected === null) return;
+    if (typeof selected !== 'object' || selected === null) {return;}
     const loginUrl: unknown = Reflect.get(selected, 'loginUrl');
     const token: unknown = Reflect.get(selected, 'authToken');
-    if (typeof loginUrl !== 'string' || typeof token !== 'string') return;
+    if (typeof loginUrl !== 'string' || typeof token !== 'string') {return;}
     config.platformOrigin = new URL(loginUrl).origin;
     config.platformBearerToken = token;
-    if (token.trim() === '') return;
+    if (token.trim() === '') {return;}
     await ensurePlatformWorkspace();
     ctx.remoteAccess.invalidate();
   }
 
   ctx.on('settings/document-updated', (namespace) => {
-    if (namespace !== 'ui-settings-account') return;
+    if (namespace !== 'ui-settings-account') {return;}
     void syncPlatformIntegration().catch((error: unknown) => {
       ctx.logger.error(`Platform integration synchronization failed: ${String(error)}`);
     });
@@ -414,54 +423,22 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
           || !nativeOwners.owns(SessionId(payload.sessionId), peer.principal.uid)) {
           throw new Error('Diagnosis access denied');
         }
-        const history = await readNativeHistory(
-          ctx,
-          peer,
-          SessionId(payload.sessionId),
-          turn => nativeReceipts.get(
-            peer.principal.kind === 'platform-user' ? peer.principal.uid : 0,
-            payload.sessionId as string,
-            turn,
-          ),
-        );
-        const approvals = history.messages.flatMap(
-          message => message.solutions
-            ?? (message.solution === undefined
-              ? []
-              : [message.solution]),
-        );
-        if (payload.action === 'list') {
-          return approvals;
-        }
-        if (typeof payload.solutionId !== 'string'
-          || !approvals.some(solution => solution.id === payload.solutionId)) {
-          throw new Error('Solution access denied');
-        }
+        await authorizeExternalUser(subject);
+        const { events } = await readNativeEvents(ctx, peer, SessionId(payload.sessionId));
+        const rows = projectApprovalEvents(payload.sessionId, events);
+        if (payload.action === 'list') {return rows;}
+        if (typeof payload.solutionId !== 'string') {throw new Error('Approval access denied');}
+        const row = rows.find(item => item.id === payload.solutionId);
+        if (row === undefined) {throw new Error('Approval access denied');}
         const action = payload.action;
-        if (!['detail', 'executions', 'approve', 'reject'].includes(String(action))) {
-          throw new Error('Unsupported action');
+        if (action === 'detail') {return row;}
+        if (action === 'executions') {return row.result === undefined ? [] : [row.result];}
+        if (action === 'approve' || action === 'reject') {
+          const outcome = action === 'approve' ? 'allowed-once' : 'rejected';
+          if (!settleApproval(row, outcome)) {throw new Error('Approval already settled');}
+          return { id: row.id, status: action === 'approve' ? 'approved' : 'rejected' };
         }
-        const suffix = action === 'detail' ? '' : `/${String(action)}`;
-        const upstream = await fetch(
-          `${config.platformOrigin}${config.solutionsPath}/${encodeURIComponent(
-            payload.solutionId,
-          )}${suffix}`,
-          {
-            method: action === 'approve' || action === 'reject' ? 'POST' : 'GET',
-            headers: {
-              Authorization: `Bearer ${config.platformBearerToken}`,
-              'X-SCMMS-User': subject,
-              'Content-Type': 'application/json',
-            },
-            ...(action === 'approve' || action === 'reject' ? { body: '{}' } : {}),
-            signal: AbortSignal.timeout(config.solutionPushTimeoutMs),
-          },
-        );
-        const result = await upstream.json() as { status?: number; data?: unknown };
-        if (!upstream.ok || result.status !== 0) {
-          throw new Error('Platform operation rejected');
-        }
-        return result.data;
+        throw new Error('Unsupported action');
       },
     },
   );
@@ -517,14 +494,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   async function userHistory() {
     const user = current();
     const native = await Promise.all(
-      nativeOwners.sessions(user.uid).map(
-        id => readNativeHistory(
-          ctx,
-          user.peer,
-          id,
-          turn => nativeReceipts.get(user.uid, id, turn),
-        ),
-      ),
+      nativeOwners.sessions(user.uid).map(id => readNativeHistory(ctx, user.peer, id)),
     );
     const legacy = await readLegacyHistory(
       join(
@@ -540,74 +510,51 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
 
   async function platformProxyHealth(req: IncomingMessage, res: ServerResponse): Promise<void> {
     if (req.method !== 'POST') {
-      json(res, 405, { status: -1, msg: 'method not allowed' })
-      return
+      json(res, 405, { status: -1, msg: 'method not allowed' });
+      return;
     }
-    if (!ctx.connection.isOwnerAuthenticated(req)) {
-      json(res, 401, { status: -1, msg: '请先登录 DSH 账户' })
-      return
+    const authenticated = ctx.connection.isOwnerAuthenticated(req);
+    if (!authenticated) {
+      json(res, 401, { status: -1, msg: '请先登录 DSH 账户' });
+      return;
     }
     try {
-      const payload = await requestBody(req)
-      const origin = new URL(typeof payload.origin === 'string' ? payload.origin : '').origin
-      const token = typeof payload.token === 'string' ? payload.token : ''
-      const loginName = config.consoleAdminUsers[0]
-      if (token.trim() === '' || loginName === undefined || !hasValidSubjectKey(config.userSubjectKey)) {
-        json(res, 400, { status: -1, msg: '平台地址、Token 或用户主体配置不完整' })
-        return
-      }
-      const subject = sealExternalSubject(loginName, config.userSubjectKey)
-      const ok = await probePlatformSubject(
-        { ...config, platformOrigin: origin, platformBearerToken: token, requestTimeoutMs: 8000 },
-        subject,
-      )
-      json(res, ok ? 200 : 502, { status: ok ? 0 : -1, msg: ok ? '' : '平台鉴权失败，请检查地址和平台凭证' })
+      const payload = await requestBody(req);
+      const origin = new URL(typeof payload.origin === 'string' ? payload.origin : '').origin;
+      const response = await fetch(`${origin}${config.healthPath}`, {
+        headers: { Accept: 'application/json' },
+        signal: AbortSignal.timeout(8000),
+      });
+      json(res, response.ok ? 200 : 502, {
+        status: response.ok ? 0 : -1,
+        msg: response.ok ? '' : `平台健康检查失败：HTTP ${response.status}`,
+      });
     } catch (error) {
-      json(res, 502, { status: -1, msg: error instanceof Error ? error.message : '平台不可达或凭证无效' })
+      json(res, 502, { status: -1, msg: error instanceof Error ? error.message : '平台不可达或凭证无效' });
     }
   }
 
-  async function health(_req: IncomingMessage, res: ServerResponse): Promise<void> {
-    try {
-      const upstream = await fetch(
-        `${config.platformOrigin}${config.healthPath}`,
-        { signal: AbortSignal.timeout(config.requestTimeoutMs) },
-      );
-      json(
-        res,
-        upstream.ok ? 200 : 502,
-        {
-          ok: upstream.ok,
-          platform: config.platformOrigin,
-          upstream: upstream.status,
-          gateway: 'gateway',
-        },
-      );
-    } catch (error) {
-      json(
-        res,
-        502,
-        {
-          ok: false,
-          platform: config.platformOrigin,
-          error: error instanceof Error ? error.message : String(error),
-        },
-      );
-    }
+  function health(_req: IncomingMessage, res: ServerResponse): void {
+    json(res, 200, { ok: true, gateway: 'gateway' });
   }
-  const nativeSolutions = new NativeSolutions((delegation, input) => pushSolution({
-    platformOrigin: config.platformOrigin, solutionsPath: config.solutionsPath,
-    serviceToken: config.platformBearerToken, externalUser: delegation.token,
-    timeoutMs: config.solutionPushTimeoutMs, signal: delegation.signal,
-  }, input), (uid, id, turn, result) => nativeReceipts.save(uid, id, turn, result));
+
+  async function localUsernameForOwner(owner: number | undefined): Promise<string | undefined> {
+    if (owner === undefined) {return undefined;}
+    for (const [username, platformLogin] of Object.entries(config.localPlatformUsers)) {
+      if (await externalUserIds.assign(platformLogin) === owner) {return username;}
+      if (await externalUserIds.assign(`dsh-local:${username}`) === owner) {return username;}
+    }
+    return undefined;
+  }
+
   installNativeSessionExecution(
     ctx,
     {
-      configured: function configured(agentCtx, agent, delegation) {
+      configured: function configured(agentCtx, agent) {
         installNativePersona(agentCtx, agent, allowedTools, allowsManagedTool);
-        nativeSolutions.attach(agentCtx, agent, delegation);
       },
       owners: nativeOwners,
+      allowLocal: async owner => await localUsernameForOwner(owner) !== undefined,
 
       async allowPreset(presetId) {
         const controller = ctx.get('aiopsAgentController');
@@ -637,7 +584,9 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         }
         const release = lifecycle.acquire(subject);
         try {
-          return await operation({ uid: user.uid, token: subject, signal: peer.signal });
+          return await operation({
+            uid: user.uid, username: user.username, token: subject, signal: peer.signal,
+          });
         } finally {
           release();
         }
@@ -650,6 +599,48 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       ),
     },
   );
+  ctx.on('api-session/configuring', async (agentCtx, agent) => {
+    const controller = ctx.get('aiopsAgentController');
+    if (controller === undefined) {return;}
+    const presetId = agent.session.header.agentPreset;
+    if (presetId === undefined || !(await controller.managedPresetIds()).includes(presetId)) {
+      return;
+    }
+    const owner = nativeOwners.owner(agent.id);
+    let username = localSolutionUser.getStore();
+    if (owner !== undefined) {
+      const restoredUsername = await localUsernameForOwner(owner);
+      if (restoredUsername === undefined) {return;}
+      if (username !== undefined && username !== restoredUsername) {
+        throw new Error('Native diagnosis is not owned by this local user');
+      }
+      username = restoredUsername;
+    }
+    if (username === undefined) {throw new Error('本地运维方案需要已认证的本地账户');}
+    const lifetime = new AbortController();
+    agentCtx.effect(() => () => lifetime.abort(), 'gateway: local solution lifetime');
+    const delegation = await createLocalSolutionDelegation(
+      username,
+      config,
+      externalUserIds,
+      lifetime.signal,
+    );
+    await bindNativeDelegation(
+      agentCtx,
+      agent,
+      delegation,
+      allowedTools,
+      (sessionCtx, currentDelegation) => mcpController.mountForAgent(
+        sessionCtx,
+        currentDelegation.token,
+        config.platformOrigin,
+        currentDelegation.signal,
+      ),
+      allowsManagedTool,
+    );
+    await nativeOwners.claim(agent.id, delegation.uid);
+    installNativePersona(agentCtx, agent, allowedTools, allowsManagedTool);
+  });
 
   async function chat(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const payload = await requestBody(req);
@@ -708,7 +699,6 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
           ...(sessionId === undefined ? {} : { sessionId: SessionId(sessionId) }),
           signal: ac.signal,
           send,
-          completion: (id, request) => nativeSolutions.result(id, request),
         },
       );
     } catch (error) {
@@ -805,12 +795,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         {
           status: 0,
           msg: '',
-          data: await readNativeHistory(
-            ctx,
-            current().peer,
-            SessionId(sessionId),
-            turn => nativeReceipts.get(current().uid, sessionId, turn),
-          ),
+          data: await readNativeHistory(ctx, current().peer, SessionId(sessionId)),
         },
       );
       return;
@@ -831,63 +816,149 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     );
   }
 
-
-  // 方案审批代理：面板在会话内直接批准/驳回/读执行结果，Gateway附带 Bearer 口令转发平台
-  //（浏览器不持有平台对接口令，统一由Gateway代理，不下跳新窗口）
-  async function solutionProxy(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    if (config.platformBearerToken === '') {
-      json(res, 200, { status: 1, msg: '未配置平台对接口令（platformBearerToken）' });
-      return;
-    }
-    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
-    // 允许的Gateway路径：/api/aiops/solutions/<id>/approve|reject（POST）与 /executions（GET）
-    const m = /^\/api\/aiops\/solutions\/([A-Za-z0-9-]{8,64})\/(approve|reject|executions)$/.exec(
-      url.pathname,
-    );
-    if (m === null) {
-      json(res, 200, { status: 1, msg: '不支持的方案操作' });
-      return;
-    }
-    const [, id, action] = m;
-    const upstreamPath = `${config.solutionsPath}/${id}/${action}`;
-    let upstream: Response;
-    try {
-      if (action === 'executions') {
-        upstream = await fetch(
-          `${config.platformOrigin}${upstreamPath}`,
-          {
-            headers: {
-              Authorization: `Bearer ${config.platformBearerToken}`,
-              'X-SCMMS-User': current().externalUser,
-            },
-            signal: AbortSignal.timeout(config.solutionPushTimeoutMs),
-          },
-        );
-      } else {
-        const payload = await requestBody(req);
-        upstream = await fetch(`${config.platformOrigin}${upstreamPath}`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${config.platformBearerToken}`,
-            'X-SCMMS-User': current().externalUser,
-          },
-          body: JSON.stringify(payload),
-          signal: AbortSignal.timeout(config.solutionPushTimeoutMs),
-        });
+  async function approvalRowsFor(
+    user: UserPool & { readonly peer: PeerScope },
+  ): Promise<ApprovalProjection[]> {
+    const rows = await Promise.all(nativeOwners.sessions(user.uid).map(async (sessionId) => {
+      try {
+        const { events } = await readNativeEvents(ctx, user.peer, sessionId);
+        return projectApprovalEvents(sessionId, events);
+      } catch (error) {
+        if (error instanceof RemoteError && error.code === 'session/not-found') {return [];}
+        throw error;
       }
-    } catch (error: unknown) {
-      json(
-        res,
-        200,
-        { status: 1, msg: `平台不可达：${error instanceof Error ? error.message : String(error)}` },
-      );
+    }));
+    return rows.flat().sort((left, right) => right.updatedAt - left.updatedAt);
+  }
+
+  async function approvalRows(): Promise<ApprovalProjection[]> {
+    return approvalRowsFor(current());
+  }
+
+  async function permissionUser(payload: Record<string, unknown>): Promise<UserPool | undefined> {
+    const requestId = typeof payload.requestId === 'string' ? payload.requestId : '';
+    if (requestId === '') {
+      return undefined;
+    }
+    const candidates = new Map<number, UserPool & { readonly peer: PeerScope }>();
+    for (const candidate of externalUsers.values()) {
+      if (candidate.peer === undefined || candidate.peer.signal.aborted) {
+        continue;
+      }
+      const admitted = { ...candidate, peer: candidate.peer };
+      const rows = await approvalRowsFor(admitted);
+      if (rows.some(row => row.id === requestId && row.status === 'pending')) {
+        candidates.set(candidate.uid, admitted);
+      }
+    }
+    const owners = [...candidates.values()];
+    const owner = owners[0];
+    if (owners.length !== 1 || owner === undefined) {
+      return undefined;
+    }
+    return authorizeExternalUser(owner.externalUser);
+  }
+
+  function settleApproval(
+    row: ApprovalProjection,
+    outcome: 'allowed-once' | 'rejected',
+  ): boolean {
+    if (row.decision?.outcome === outcome) {
+      return true;
+    }
+    if (row.status !== 'pending') {
+      return false;
+    }
+    return ctx.approval.respond(ToolCallId(row.id), outcome);
+  }
+
+  async function approvalList(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    if (req.method !== 'GET') {
+      json(res, 405, { status: -1, msg: 'Method Not Allowed' });
       return;
     }
-    const payload: unknown = await upstream.json().catch(() => undefined);
-    json(res, 200, payload ?? { status: 1, msg: `平台返回 HTTP ${upstream.status}` });
+    json(res, 200, { status: 0, msg: '', data: await approvalRows() });
   }
-  // webServer 路由注册：静态路径 exact，方案代理按前缀挂载（含 :id/action 动态段）
+
+  async function approvalProxy(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    if (url.pathname === '/api/aiops/approvals') {
+      await approvalList(req, res);
+      return;
+    }
+    const match = /^\/api\/aiops\/approvals\/([^/]+)(?:\/(approve|reject|executions))?$/
+      .exec(url.pathname);
+    if (match === null) {
+      json(res, 404, { status: -1, msg: '不支持的审批操作' });
+      return;
+    }
+    const id = decodeURIComponent(match[1] ?? '');
+    const action = match[2];
+    const row = (await approvalRows()).find(item => item.id === id);
+    if (row === undefined) {
+      json(res, 404, { status: -1, msg: '审批不存在或无权访问' });
+      return;
+    }
+    if (action === undefined) {
+      if (req.method !== 'GET') {
+        json(res, 405, { status: -1, msg: 'Method Not Allowed' });
+        return;
+      }
+      json(res, 200, { status: 0, msg: '', data: row });
+      return;
+    }
+    if (action === 'executions') {
+      if (req.method !== 'GET') {
+        json(res, 405, { status: -1, msg: 'Method Not Allowed' });
+        return;
+      }
+      json(res, 200, { status: 0, msg: '', data: row.result === undefined ? [] : [row.result] });
+      return;
+    }
+    if (req.method !== 'POST') {
+      json(res, 405, { status: -1, msg: 'Method Not Allowed' });
+      return;
+    }
+    const outcome = action === 'approve' ? 'allowed-once' : 'rejected';
+    if (!settleApproval(row, outcome)) {
+      json(res, 409, { status: -1, msg: '审批已完成或已失效' });
+      return;
+    }
+    json(res, 200, {
+      status: 0,
+      msg: 'success',
+      data: { id: row.id, status: action === 'approve' ? 'approved' : 'rejected' },
+    });
+  }
+  async function permission(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    if (req.method !== 'POST') {
+      json(res, 405, { status: -1, msg: 'Method Not Allowed' });
+      return;
+    }
+    const payload = await requestBody(req);
+    const requestId = typeof payload.requestId === 'string' ? payload.requestId : '';
+    if (requestId === '' || typeof payload.allow !== 'boolean') {
+      json(res, 400, { status: -1, msg: '缺少或非法 requestId、allow' });
+      return;
+    }
+    const row = (await approvalRows()).find(item => item.id === requestId);
+    if (row === undefined) {
+      json(res, 404, { status: -1, msg: '审批不存在或无权访问' });
+      return;
+    }
+    const outcome = payload.allow ? 'allowed-once' : 'rejected';
+    if (!settleApproval(row, outcome)) {
+      json(res, 409, { status: -1, msg: '审批已完成或已失效' });
+      return;
+    }
+    json(res, 200, {
+      status: 0,
+      msg: 'success',
+      data: { id: row.id, status: payload.allow ? 'approved' : 'rejected' },
+    });
+  }
+
+  // webServer 路由注册：静态路径 exact，审批操作由 DSH 原生回答器处理。
   const routes: Array<{
     path: string
     kind?: 'exact' | 'prefix'
@@ -910,11 +981,12 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       },
     },
     { path: '/api/aiops/chat', handler: chat },
+    { path: '/api/aiops/permission', handler: permission },
     { path: '/api/aiops/cancel', handler: cancel },
     { path: '/api/aiops/sessions', handler: sessions },
     { path: '/api/aiops/overview', handler: overview },
     { path: '/api/aiops/session', handler: session },
-    { path: '/api/aiops/solutions', kind: 'prefix', handler: solutionProxy },
+    { path: '/api/aiops/approvals', kind: 'prefix', handler: approvalProxy },
   ];
   for (const route of routes) {
     ctx.effect(
@@ -955,13 +1027,22 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
                     subject = externalUserFromBody(payload);
                   }
                 } else {
-                  subject = externalUserFromBody({ user: req.headers['x-scmms-user'] });
+                  subject = externalUserFromBody({ user: payload?.user ?? req.headers.user ?? req.headers['x-scmms-user'] });
                 }
-                if (subject === undefined) {
-                  json(res, 400, { status: -1, msg: '缺少或非法 user' });
-                  return;
+                if (route.path === '/api/aiops/permission' && subject === undefined) {
+                  const legacyUser = await permissionUser(payload ?? {});
+                  if (legacyUser === undefined) {
+                    json(res, 400, { status: -1, msg: '缺少或非法 user' });
+                    return;
+                  }
+                  user = legacyUser;
+                } else {
+                  if (subject === undefined) {
+                    json(res, 400, { status: -1, msg: '缺少或非法 user' });
+                    return;
+                  }
+                  user = await authorizeExternalUser(subject);
                 }
-                user = await authorizeExternalUser(subject);
               } catch (error) {
                 const detail = error instanceof Error ? error.message : String(error);
                 json(res, 400, { status: -1, msg: `缺少或非法 user: ${detail}` });

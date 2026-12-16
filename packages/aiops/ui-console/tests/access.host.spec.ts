@@ -28,7 +28,7 @@ it('keeps login and public setup in separately labelled navigation groups', () =
   expect(page).toContain('aria-label="接入与开发"')
   expect(page).toContain('href="https://scheduler.test/"')
   expect(page).toContain('href="https://operations.test/"')
-  expect(page).toContain('href="/api-docs"')
+  expect(page).not.toContain('href="/api-docs"')
   expect(page).toContain(':focus-visible')
   expect(page).not.toContain('<script')
   expect(page).not.toContain('fallback.test')

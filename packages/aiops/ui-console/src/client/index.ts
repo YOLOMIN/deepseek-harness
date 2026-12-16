@@ -1,7 +1,7 @@
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import { DiagnosisArchiveDialog, type DiagnosisArchiveFace, type DiagnosisArchiveRequest } from './DiagnosisArchive.tsx'
-import { OperationsApprovalDock } from './OperationsApproval.tsx'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
+import type {} from '@deepseek-ai/dsh-client-ui-approval/client'
 declare global { interface Window { __DSH_PLATFORM_AUTH_ORIGIN__?: string } }
 /** 智能运维控制台的侧边栏入口与六模块管理页面。 */
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
@@ -44,19 +44,6 @@ export function apply(ctx: ClientContext): void {
   const t = ctx.locale.bind(NS)
   // Platform：布局服务写入模块级引用，供控制台页面"打开会话"时关闭自身面板回到会话主界面。
   setLayoutService(ctx.layout)
-  if (window.__DSH_PLATFORM_AUTH_ORIGIN__ !== undefined) {
-    const endpoint = new URL('/platform-auth/diagnosis', window.__DSH_PLATFORM_AUTH_ORIGIN__)
-    ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
-      name: 'conversation.input.dock', id: 'operations-approval', order: 20,
-      inject: sessionId => ({ request: async (action: string, solutionId?: string) => {
-        const response = await fetch(endpoint.href, { method: 'POST', credentials: 'include',
-          headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionId, action, solutionId }) })
-        const body = await response.json() as { result?: { ok?: boolean; value?: unknown } }
-        if (!response.ok || body.result?.ok !== true) throw new Error('Operations approval rejected')
-        return body.result.value
-      } }),
-    }, OperationsApprovalDock))
-  }
   const faces = {
     agents: createAiopsAgentsFace(ctx),
     logs: createAiopsLogsFace(ctx),

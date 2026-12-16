@@ -111,6 +111,14 @@ interface Connection {
   readonly url: string
   readonly token: string
   tools: ReadonlyArray<{ readonly name: string; readonly description: string; readonly inputSchema?: unknown }>
+  /** Enabled but not connected until startup or user-scoped discovery succeeds. */
+  pendingUser?: boolean
+}
+
+class McpHandshakeError extends RemoteError {
+  constructor(readonly status: number, message: string, name: string) {
+    super('aiops-mcp/connect', message, { name })
+  }
 }
 
 declare module '@deepseek-ai/cordis' {
@@ -125,6 +133,12 @@ declare module '@deepseek-ai/cordis' {
  * on every query and page locally. Enabled connection names persist separately;
  * endpoint credentials stay in settings and Agent mounts remain user-scoped.
  */
+interface DelegatedMountRecord {
+  readonly connection: Connection
+  readonly ready: Promise<void>
+  fiber?: Fiber
+}
+
 export class AiopsMcpController extends TypertRemoteService {
   // tools 自身不使用，但动态挂载的 mcp-client 子插件的 inject 只能经本上下文解析，
   // 必须在这里声明，子插件才看得到该服务。
@@ -136,6 +150,7 @@ export class AiopsMcpController extends TypertRemoteService {
   private persistence: Promise<void> = Promise.resolve()
 
   private readonly delegatedMounts = new Map<string, Set<Fiber>>()
+  private readonly mountRecords = new WeakMap<Context, Map<string, DelegatedMountRecord>>()
 
   /** Mount management-enabled servers in the requesting Agent, never the shared Host.
    * @param agentCtx - unpublished Agent scope.
@@ -151,25 +166,69 @@ export class AiopsMcpController extends TypertRemoteService {
       const headers: Record<string, string> = connection.token === '' ? {} : { Authorization: `Bearer ${connection.token}` }
       const trusted = new URL(connection.url).origin === new URL(platformOrigin).origin
       if (trusted) headers['X-SCMMS-User'] = subject
-      const tools = await this.handshake(name, connection.url, connection.token, trusted ? subject : undefined)
+      try {
+        await this.mountConnection(agentCtx, name, connection, headers, trusted ? subject : undefined, signal)
+      } catch (error) {
+        if (!(error instanceof McpHandshakeError) || error.status !== 401) throw error
+        connection.pendingUser = true
+      }
+    }
+  }
+
+  private async mountConnection(
+    agentCtx: Context,
+    name: string,
+    connection: Connection,
+    headers: Record<string, string>,
+    subject: string | undefined,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const records = this.mountRecords.get(agentCtx) ?? new Map<string, DelegatedMountRecord>()
+    this.mountRecords.set(agentCtx, records)
+    const existing = records.get(name)
+    if (existing !== undefined) {
+      if (existing.connection === connection) {
+        await existing.ready
+        return
+      }
+      await existing.ready.catch(() => undefined)
+      await existing.fiber?.dispose()
+      records.delete(name)
+    }
+
+    const pending = Promise.withResolvers<void>()
+    void pending.promise.catch(() => undefined)
+    const record: DelegatedMountRecord = { connection, ready: pending.promise }
+    records.set(name, record)
+    try {
+      const tools = await this.handshake(name, connection.url, connection.token, subject)
       if (this.connections.get(name) !== connection) throw new Error('Managed MCP connection changed during tool discovery')
       const discovered = new Map(connection.tools.map(tool => [tool.name, tool]))
       for (const tool of tools) discovered.set(tool.name, tool)
       connection.tools = [...discovered.values()]
+      connection.pendingUser = false
       const fiber = agentCtx.plugin({ name: 'mcp-client', inject: mcpClientInject, apply: applyMcpClient }, McpClientConfig({
         transport: 'streamable-http', serverName: name, url: connection.url, headers,
+        arrayStructuredContentCompatibility: true,
         toolCallTimeoutMs: 30_000, failOnStartupError: true,
       }))
+      record.fiber = fiber
       const mounts = this.delegatedMounts.get(name) ?? new Set<Fiber>()
       this.delegatedMounts.set(name, mounts)
       mounts.add(fiber)
-      agentCtx.effect(() => () => { mounts.delete(fiber) }, 'aiops-mcp: delegated mount bookkeeping')
+      agentCtx.effect(() => () => {
+        mounts.delete(fiber)
+        if (records.get(name) === record) records.delete(name)
+      }, 'aiops-mcp: delegated mount bookkeeping')
       await fiber
-      if (this.connections.get(name) !== connection) {
-        await fiber.dispose()
-        throw new Error('Managed MCP connection changed during Agent setup')
-      }
+      if (this.connections.get(name) !== connection) throw new Error('Managed MCP connection changed during Agent setup')
       signal.throwIfAborted()
+      pending.resolve()
+    } catch (error) {
+      if (records.get(name) === record) records.delete(name)
+      await record.fiber?.dispose()
+      pending.reject(error)
+      throw error
     }
   }
 
@@ -186,8 +245,7 @@ export class AiopsMcpController extends TypertRemoteService {
 
   private saveConnections(): Promise<void> {
     const path = `${this.overridePath()}.connections.json`
-    const snapshot = `${JSON.stringify([...this.connections.keys()])}
-`
+    const snapshot = `${JSON.stringify([...this.connections.keys()])}`
     async function persist(): Promise<void> {
       await mkdir(dirname(path), { recursive: true })
       await writeFile(`${path}.tmp`, snapshot, { mode: 0o600 })
@@ -198,7 +256,7 @@ export class AiopsMcpController extends TypertRemoteService {
     return operation
   }
 
-  /** Restore explicitly enabled connections after startup. */
+  /** Restore explicitly enabled connections, deferring discovery that requires a user subject. */
   async restoreConnections(): Promise<void> {
     let raw: string
     try { raw = await readFile(`${this.overridePath()}.connections.json`, 'utf8') }
@@ -206,7 +264,7 @@ export class AiopsMcpController extends TypertRemoteService {
     const names: unknown = JSON.parse(raw)
     if (!Array.isArray(names) || names.some(name => typeof name !== 'string')) throw new Error('Invalid managed MCP connection state')
     if (!(await this.effectiveSettings()).autoInvoke) return
-    for (const name of names) await this.connect({ name })
+    for (const name of names) await this.connectServer(name, true)
   }
 
 
@@ -316,8 +374,8 @@ export class AiopsMcpController extends TypertRemoteService {
       version: entry.version ?? '-',
       transport: remote?.type ?? '-',
       url: AiopsMcpController.normalizeUrl(remote?.url),
-      ...(connection === undefined ? {} : { toolCount: connection.tools.length }),
-      connected: connection !== undefined,
+      ...(connection === undefined || connection.pendingUser === true ? {} : { toolCount: connection.tools.length }),
+      connected: connection !== undefined && connection.pendingUser !== true,
     }
   }
 
@@ -374,14 +432,19 @@ export class AiopsMcpController extends TypertRemoteService {
   async connect(input: { readonly name: string }): Promise<{ readonly connected: true; readonly toolCount: number }> {
     const parsed = nameSchema.safeParse(input)
     if (!parsed.success) throw invalid('name', 'MCP Server 名称无效')
-    const name = parsed.data.name
+    return this.connectServer(parsed.data.name, false)
+  }
+
+  /** Connect one server, optionally retaining it for user-scoped discovery after a startup 401. */
+  private async connectServer(name: string, deferUserScope: boolean): Promise<{ readonly connected: true; readonly toolCount: number }> {
     const revision = this.revision
     const settings = await this.effectiveSettings()
     if (!settings.autoInvoke) {
       throw new RemoteError('aiops-mcp/disabled', '自动调用已停用：请先在「工具调用」开关中开启', {})
     }
-    if (this.connections.has(name)) {
-      return { connected: true, toolCount: this.connections.get(name)?.tools.length ?? 0 }
+    const existing = this.connections.get(name)
+    if (existing !== undefined && existing.pendingUser !== true) {
+      return { connected: true, toolCount: existing.tools.length }
     }
     const entry = (await this.fetchServers()).find(row => row.name === name)
     if (entry === undefined) {
@@ -389,9 +452,16 @@ export class AiopsMcpController extends TypertRemoteService {
     }
     const url = AiopsMcpController.normalizeUrl(entry.remotes?.[0]?.url)
     if (url === '') throw invalid('url', `该 MCP Server 缺少可用端点：${name}`)
-    const tools = await this.handshake(name, url, settings.authToken)
+    let tools: Connection['tools'] = []
+    let pendingUser = false
+    try {
+      tools = await this.handshake(name, url, settings.authToken)
+    } catch (error) {
+      if (!deferUserScope || !(error instanceof McpHandshakeError) || error.status !== 401) throw error
+      pendingUser = true
+    }
     if (revision !== this.revision) throw new Error('MCP settings changed during connection; retry')
-    this.connections.set(name, { url, token: settings.authToken, tools })
+    this.connections.set(name, { url, token: settings.authToken, tools, pendingUser })
     try { await this.saveConnections() }
     catch (error) { await this.disconnectOne(name); throw error }
     return { connected: true, toolCount: tools.length }
@@ -644,7 +714,7 @@ export class AiopsMcpController extends TypertRemoteService {
       params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'aiops-console', version: '0.1' } },
     })
     if (!init.ok) {
-      throw new RemoteError('aiops-mcp/connect', `握手失败：HTTP ${init.status}（请检查对接 Token）`, { name })
+      throw new McpHandshakeError(init.status, `握手失败：HTTP ${init.status}（请检查对接 Token）`, name)
     }
     const sessionId = init.headers.get('mcp-session-id') ?? undefined
     await post({ jsonrpc: '2.0', method: 'notifications/initialized' }, sessionId)

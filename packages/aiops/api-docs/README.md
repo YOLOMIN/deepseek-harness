@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Use this package
 
-Mount the plugin through `aiops.patch.yml`. The More menu and public `/api-docs` page list only APIs between the operations platform and DSH, excluding local account management, documentation self-references and native DSH Remote methods. Examples derive Web and Gateway addresses from the runtime environment while credentials remain placeholders. `/api-docs/catalog` is public and does not invoke business operations or grant permissions. The public page follows the DSH neutral theme and supports narrow screens and keyboard focus.
+Mount the plugin through `aiops.patch.yml`. The More menu lists integration APIs between external platforms and DSH, with Web and Gateway addresses derived from the runtime environment and credentials represented by placeholders. No public documentation routes are registered. Examples use the generic `user` subject header and identify GET sources for session and solution ids. Endpoint details lead with purpose, method and path; authentication requirements use labelled items, while code identifiers, paths, parameters, responses and examples use code formatting.
 
 ## Model Experience
 

@@ -34,7 +34,7 @@ export function OperationsPlatformSection({ usePlatforms, savePlatforms, t }: Op
   const value = draft ?? stored
   const writable = !busy
   const check = async (platform: OperationsPlatformConfig) => {
-    if (!platform.loginUrl || !platform.authToken) {
+    if (!platform.loginUrl) {
       setHealth({ ...health, [platform.id]: false })
       return
     }
@@ -44,7 +44,7 @@ export function OperationsPlatformSection({ usePlatforms, savePlatforms, t }: Op
       const origin = new URL(platform.loginUrl).origin
       const response = await fetch('/api/platform-proxy/health', {
         method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ origin, token: platform.authToken }),
+        body: JSON.stringify({ origin }),
         signal: AbortSignal.timeout(10000),
       })
       const result = await response.json().catch(() => undefined) as { status?: number } | undefined
@@ -88,7 +88,7 @@ export function OperationsPlatformSection({ usePlatforms, savePlatforms, t }: Op
       <h2 className={css.title}>{t('operationsNav')}</h2>
       <p className={css.description}>{t('operationsDescription')}</p>
     </div>
-    {value.operationsPlatforms.map((platform) => <div className={css.card} key={platform.id}>
+    {value.operationsPlatforms.map(platform => <div className={css.card} key={platform.id}>
       <div className={css.cardHeader}>
         <label className={css.defaultChoice}>
           <input type="radio" name="default-platform" checked={value.defaultPlatformId === platform.id}
@@ -107,7 +107,7 @@ export function OperationsPlatformSection({ usePlatforms, savePlatforms, t }: Op
         <label className={css.field}>{t('operationsAuthToken')}<input type="password" value={platform.authToken ?? ''} placeholder="平台对接 Token" onChange={(e) => { update(platform.id, { authToken: e.target.value }) }} /></label>
       </div>
       <div className={css.healthRow}>
-        <Button variant="outline" disabled={busy || !platform.loginUrl || !platform.authToken} onClick={() => { void check(platform) }}>
+        <Button variant="outline" disabled={busy || !platform.loginUrl} onClick={() => { void check(platform) }}>
           {checking === platform.id ? t('operationsChecking') : t('operationsCheck')}
         </Button>
         {health[platform.id] !== undefined && <span className={health[platform.id] ? css.success : css.error} role="status">

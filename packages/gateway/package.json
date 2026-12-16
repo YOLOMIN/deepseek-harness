@@ -25,7 +25,9 @@
     "@deepseek-ai/dsh-typert-protocol": "workspace:*",
     "@deepseek-ai/dsh-aiops-mcp-controller": "workspace:*",
     "@deepseek-ai/dsh-aiops-agent-controller": "workspace:*",
-    "@deepseek-ai/dsh-client-ui-aiops": "workspace:*"
+    "@deepseek-ai/dsh-client-ui-aiops": "workspace:*",
+    "@deepseek-ai/dsh-llm": "workspace:*",
+    "zod": "4.4.3"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "workspace:~"
@@ -39,7 +41,7 @@
     "@deepseek-ai/dsh-workspace": "workspace:*",
     "@deepseek-ai/dsh-api-session-controller": "workspace:*",
     "@deepseek-ai/dsh-tools": "workspace:*",
-    "@deepseek-ai/dsh-llm": "workspace:*",
+    "@deepseek-ai/dsh-user-approval": "workspace:*",
     "@deepseek-ai/dsh-scope": "workspace:*",
     "@deepseek-ai/dsh-agent": "workspace:*",
     "@deepseek-ai/dsh-api-gateway": "workspace:*",

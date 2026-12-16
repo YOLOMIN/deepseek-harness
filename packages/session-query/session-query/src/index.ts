@@ -44,7 +44,8 @@ import {
   SessionQueryError,
   type Config,
 } from './config.ts'
-import { SessionCorpus } from './corpus.ts'
+import { SessionCorpus, type LogicalProjectionResult, type LogicalSessionSource } from './corpus.ts'
+export type { LogicalProjectionResult, LogicalSessionSource } from './corpus.ts'
 import {
   SessionObservationReader,
   type SessionObservation,
@@ -240,6 +241,25 @@ export abstract class SessionQueryEngine extends Service {
   }
 
   /**
+   * Project unique sessions from one cancellable corpus observation.
+   *
+   * The projector is synchronous and owns every value it retains. Results
+   * preserve first-occurrence input order; operational failures stay isolated
+   * per session, while cancellation rejects the complete operation.
+   * @param sessionIds - live or persisted session ids to observe.
+   * @param project - synchronous fold over a borrowed header and raw log.
+   * @param signal - optional cancellation shared by all source reads.
+   * @returns one fulfilled or rejected result per unique requested id.
+   */
+  async projectSessions<Value>(
+    sessionIds: readonly SessionId[],
+    project: (source: LogicalSessionSource) => Value,
+    signal?: AbortSignal,
+  ): Promise<LogicalProjectionResult<Value>[]> {
+    return this._corpus.projectMany(sessionIds, project, signal)
+  }
+
+  /**
    * Fold titles for unique sessions from one cancellable corpus observation.
    *
    * Results preserve first-occurrence input order. Operational failures stay
@@ -252,7 +272,7 @@ export abstract class SessionQueryEngine extends Service {
     sessionIds: readonly SessionId[],
     signal?: AbortSignal,
   ): Promise<SessionTitleObservationResult[]> {
-    return this._corpus.projectMany(sessionIds, (source): SessionTitleObservation => {
+    return this.projectSessions(sessionIds, (source): SessionTitleObservation => {
       const title = foldSessionTitle(source.events)
       return {
         session: structuredClone(source.header),

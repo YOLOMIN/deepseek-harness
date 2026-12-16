@@ -9,8 +9,15 @@ export interface NativeDelegation {
   readonly uid: number
   /** User credential forwarded only to the platform MCP client. */
   readonly token: string
+  /** Verified platform login name used as the approval actor, when available. */
+  readonly username?: string
   /** Revocation lifetime of the originating platform login. */
   readonly signal: AbortSignal
+}
+
+/** Return whether a managed tool may run only through an approved solution. */
+export function requiresSolutionApproval(name: string): boolean {
+  return name.endsWith('__run_script')
 }
 
 /** Install an executor guard before mounting delegated capabilities.
@@ -44,6 +51,17 @@ export async function bindNativeDelegation(
       return 'Platform-delegated diagnosis must use authorized platform tools; this capability is not permitted.'
     },
   )
+  agentCtx.on('tools/pre-execute', async (exec, next) => {
+    if (!requiresSolutionApproval(exec.name)) return next()
+    return {
+      kind: 'ask',
+      reason: '批准在目标节点执行脚本',
+      displayReason: {
+        en: 'Approve script execution on the target node',
+        zh: '允许本次脚本在目标节点执行',
+      },
+    }
+  })
   agentCtx.effect(function registerEffects() {
 
     function cancel(): void {

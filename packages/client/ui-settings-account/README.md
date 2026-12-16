@@ -1,5 +1,5 @@
 ---
-description: "Account settings display DeepSeek login state and offer browser authorization and cancellation; the sidebar account menu provides independent DeepSeek and operations platform sign-in and sign-out actions."
+description: "Account settings display DeepSeek login state and offer browser authorization and cancellation; the sidebar account menu provides independent DeepSeek and DSH local account sign-in and sign-out actions."
 kind: "package-reference"
 ---
 
@@ -13,7 +13,7 @@ Server-expired account credentials clear the displayed account details and emit 
 
 ## Summary
 
-The Account settings section displays DeepSeek login state and offers browser sign-in and cancellation; the sidebar account menu provides independent DeepSeek and operations platform sign-in and sign-out actions. Desktop users also receive a resumable introduction to account credit and presentation preferences.
+The Account settings section displays DeepSeek login state and offers browser sign-in and cancellation; the sidebar account menu provides independent DeepSeek and DSH local account sign-in and sign-out actions. Desktop users also receive a resumable introduction to account credit and presentation preferences.
 
 The sign-in dialog offers network troubleshooting only for `no-response` failures. HTTP, business, response-validation, storage, and account-stream failures retain the generic retry message.
 

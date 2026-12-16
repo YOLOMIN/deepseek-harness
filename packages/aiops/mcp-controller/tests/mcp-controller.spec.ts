@@ -1,6 +1,7 @@
 import { tmpdir } from 'node:os'
 import { resolve } from 'node:path'
 import { randomUUID } from 'node:crypto'
+import { writeFile } from 'node:fs/promises'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
@@ -303,5 +304,19 @@ describe('managed MCP execution catalog', () => {
     await controller.restoreConnections()
     expect(controller.allowsTool(`mcp__${SERVER.name}__nodes`)).toBe(false)
     await expect(controller.connect({ name: SERVER.name })).rejects.toMatchObject({ code: 'aiops-mcp/disabled' })
+  })
+  it('defers a persisted connection when startup discovery requires a user subject', async () => {
+    const { controller, dir } = fixture()
+    await controller.saveSettings(SETTINGS)
+    await writeFile(resolve(dir, 'settings.json.connections.json'), JSON.stringify([SERVER.name]))
+    stubFetch((url) => {
+      if (url.includes('/v0/servers')) return { json: { servers: [{ server: SERVER }] } }
+      return { status: 401, json: {} }
+    })
+    await expect(controller.restoreConnections()).resolves.toBeUndefined()
+    const page = await controller.list({ page: 1, pageSize: 10 })
+    expect(page.connectedCount).toBe(0)
+    expect(page.rows[0]?.connected).toBe(false)
+    expect(controller.allowsTool(`mcp__${SERVER.name}__nodes`)).toBe(false)
   })
 })

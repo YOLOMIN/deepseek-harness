@@ -57,7 +57,13 @@
       "path": "../../client/ui-conversation/tsconfig.client.json"
     },
     {
+      "path": "../../client/ui-approval"
+    },
+    {
       "path": "../../client/store"
+    },
+    {
+      "path": "../../llm/llm"
     }
   ]
 }

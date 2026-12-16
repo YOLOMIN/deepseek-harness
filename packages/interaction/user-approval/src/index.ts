@@ -148,6 +148,11 @@ export interface Config {
  * changes to the model through the runtime-context snapshot and switch notices.
  */
 export class ApprovalService extends Service {
+  private readonly externalDecisions = new Map<ToolCallId, {
+    resolve: (outcome: ApprovalOutcome) => void
+    cancel: () => void
+  }>()
+
   static Config: z<Config> = z.object({
     policy: z.union(['ask', 'never'] as const).default('ask'),
   })
@@ -221,6 +226,9 @@ export class ApprovalService extends Service {
         + 'Ask from inside the turn that needs the decision.',
       )
     }
+    if (req.callId !== undefined && this.externalDecisions.has(req.callId)) {
+      throw new Error(`approval.request() duplicate callId: ${req.callId}`)
+    }
     const id = ApprovalRequestId(randomUUID())
     session.append('approval/asked', {
       id,
@@ -228,9 +236,40 @@ export class ApprovalService extends Service {
       ...req.callId !== undefined ? { callId: req.callId } : {},
       ...req.reason !== undefined ? { reason: req.reason } : {},
     })
-    const outcome = await this.decide(req, session)
+    const controller = new AbortController()
+    const signal = req.signal === undefined
+      ? controller.signal
+      : AbortSignal.any([req.signal, controller.signal])
+    Object.assign(req, { signal })
+    const answer = this.decide(req, session)
+    const outcome = req.callId === undefined
+      ? await answer
+      : await this.awaitExternalDecision(req.callId, answer, () => { controller.abort() })
     session.append('approval/decided', { id, outcome })
     return outcome
+  }
+
+  /** Complete one pending request through another trusted decision channel. */
+  respond(callId: ToolCallId, outcome: 'allowed-once' | 'rejected'): boolean {
+    const pending = this.externalDecisions.get(callId)
+    if (pending === undefined) return false
+    this.externalDecisions.delete(callId)
+    pending.cancel()
+    pending.resolve(outcome)
+    return true
+  }
+
+  private awaitExternalDecision(
+    callId: ToolCallId,
+    answer: Promise<ApprovalOutcome>,
+    cancel: () => void,
+  ): Promise<ApprovalOutcome> {
+    return new Promise<ApprovalOutcome>((resolve, reject) => {
+      this.externalDecisions.set(callId, { resolve, cancel })
+      void answer.then(resolve, reject).finally(() => {
+        this.externalDecisions.delete(callId)
+      })
+    })
   }
 
   /**
@@ -264,8 +303,7 @@ export class ApprovalService extends Service {
    * @param session - the request agent's session used for policy lookup.
    * @returns the normalized closed outcome.
    */
-  private async decide(req: ApprovalRequest, session: Session): Promise<ApprovalOutcome> {
-    const signal = req.signal
+  private async decide(req: ApprovalRequest, session: Session, signal = req.signal): Promise<ApprovalOutcome> {
     if (signal?.aborted) return 'cancelled'
     // The 'never' policy is decided HERE, before any dispatch: a listener
     // registered with `prepend: true` after this service mounts would sit

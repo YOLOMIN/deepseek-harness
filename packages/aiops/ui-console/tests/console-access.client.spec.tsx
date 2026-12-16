@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { ComponentProps } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import type {} from '@deepseek-ai/dsh-aiops-agent-controller/remote'
+import type {} from '@deepseek-ai/dsh-aiops-log-controller/remote'
 import type {} from '@deepseek-ai/dsh-aiops-mcp-controller/remote'
 import { apply } from '../src/client/index.ts'
 import { AuthenticatedConsole } from '../src/client/AuthenticatedConsole.tsx'
@@ -110,6 +111,39 @@ it('keeps MCP invocation guidance inside the explanation tooltip', async () => {
   expect(guidance.getAttribute('role')).toBe('tooltip')
   expect(guidance.parentElement?.textContent).toContain('说明')
   expect(guidance.textContent).toContain('需要审批的操作仍由平台审批')
+  expect(screen.queryByRole('button', { name: '添加 MCP Server' })).toBeNull()
+})
+
+it('uses the shared geometry shell for every console tab', () => {
+  const { props } = faces()
+  props.logs = {
+    diagnosisOverview: vi.fn(async () => ({
+      archivedSessions: 0, evaluatedSessions: 0, accurateSessions: 0,
+      averageDurationMs: null, accuracyRate: null,
+    })),
+  } as unknown as Props['logs']
+  const view = render(<AiopsConsolePage {...props} useRemoteAccess={action => action === 'aiopsLogs/query'} />)
+  const shell = view.container.firstElementChild
+  expect(shell?.className).toContain('consolePage')
+})
+
+it('closes a long MCP server detail with the platform dialog controls', async () => {
+  const { props } = faces()
+  const row = { name: 'ks-scmms-ops', description: '运维平台', version: '1.1.0', transport: 'streamable-http', url: 'http://platform.test/mcp', connected: true }
+  props.mcp = {
+    listServers: vi.fn(async () => ({ total: 1, page: 1, pageSize: 8, rows: [row], connectedCount: 1 })),
+    getSettings: vi.fn(async () => ({ autoInvoke: true })),
+    getServerDetail: vi.fn(async () => ({
+      row,
+      tools: Array.from({ length: 19 }, (_, index) => ({ name: `tool-${index}`, description: '只读工具说明' })),
+    })),
+  } as unknown as Props['mcp']
+  render(<AiopsConsolePage {...props} useRemoteAccess={action => action === 'aiopsMcp/list' || action === 'aiopsMcp/detail'} />)
+  fireEvent.click(await screen.findByRole('button', { name: '详情' }))
+  await screen.findByText('MCP Server 详情')
+  expect(screen.getByRole('dialog', { name: 'MCP Server 详情' })).toBeTruthy()
+  fireEvent.keyDown(document, { key: 'Escape' })
+  await waitFor(() => { expect(screen.queryByRole('dialog', { name: 'MCP Server 详情' })).toBeNull() })
 })
 
 

@@ -62,7 +62,7 @@ it('adds a platform, selects it as default, and saves the complete list', async 
   expect(screen.getByRole('alert').textContent).toBe(en.operationsSaved)
 })
 
-it('checks platform credentials and reports a refused save', async () => {
+it('checks platform health and reports a refused save', async () => {
   const fetchMock = vi.fn(async () => new Response(JSON.stringify({ status: 0 }), { status: 200 }))
   vi.stubGlobal('fetch', fetchMock)
   const configured = {
@@ -73,7 +73,7 @@ it('checks platform credentials and reports a refused save', async () => {
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: en.operationsCheck })) })
   expect(screen.getByRole('status').textContent).toBe(en.operationsCheckOk)
   expect(fetchMock).toHaveBeenCalledWith('/api/platform-proxy/health', expect.objectContaining({
-    method: 'POST', body: expect.stringContaining('platform-token'),
+    method: 'POST', body: expect.not.stringContaining('platform-token'),
   }))
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: en.operationsSave })) })
   expect(savePlatforms).toHaveBeenCalledOnce()
@@ -81,19 +81,15 @@ it('checks platform credentials and reports a refused save', async () => {
 })
 
 
-it('requires a token and reports rejected platform credentials', async () => {
-  const fetchMock = vi.fn(async () => new Response(JSON.stringify({ status: -1 }), { status: 502 }))
+it('checks health without a token and reports an upstream failure', async () => {
+  const fetchMock = vi.fn(async (_input: unknown, _init?: RequestInit) => new Response(JSON.stringify({ status: -1 }), { status: 502 }))
   vi.stubGlobal('fetch', fetchMock)
   mount(DEFAULT_OPERATIONS_PLATFORMS)
-  expect(screen.getByRole('button', { name: en.operationsCheck })).toHaveProperty('disabled', true)
-  expect(fetchMock).not.toHaveBeenCalled()
-  cleanup()
-
-  const configured = {
-    ...DEFAULT_OPERATIONS_PLATFORMS,
-    operationsPlatforms: [{ ...DEFAULT_OPERATIONS_PLATFORMS.operationsPlatforms[0]!, authToken: 'wrong-token' }],
-  }
-  mount(configured)
-  await act(async () => { fireEvent.click(screen.getByRole('button', { name: en.operationsCheck })) })
+  const button = screen.getByRole('button', { name: en.operationsCheck })
+  expect(button).toHaveProperty('disabled', false)
+  await act(async () => { fireEvent.click(button) })
+  expect(fetchMock).toHaveBeenCalledOnce()
+  const init = fetchMock.mock.calls[0]?.[1] as RequestInit | undefined
+  expect(JSON.parse(String(init?.body))).not.toHaveProperty('token')
   expect(screen.getByRole('status').textContent).toBe(en.operationsCheckFailed)
 })

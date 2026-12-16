@@ -18,14 +18,14 @@
   en: cc9eb8f214c57137
   zh: 76723633d0faee5d
 /deepseek-ai-dsh-session-query/use-this-package/what-you-can-do:
-  en: 608cd6d4c5cf2c35
-  zh: 23d3c5a7374b5283
+  en: 752a88768ad48895
+  zh: a46fd7885e7c2725
 /deepseek-ai-dsh-session-query/use-this-package/filters:
   en: 1b95403461947ca1
   zh: cffa21b03df9f0ad
 /deepseek-ai-dsh-session-query/use-this-package/configuration:
-  en: bec9cedaa219e297
-  zh: e9cd16c0589fab4d
+  en: 89bbf2d376b49546
+  zh: 04eabd630fd7dc6d
 /deepseek-ai-dsh-session-query/use-this-package/failures-and-recovery:
   en: fe410eb1234c1c45
   zh: d2a1be75eb841be0
@@ -39,8 +39,8 @@
   en: c58f4f086e3d0728
   zh: 7d66b688c7f54c87
 /deepseek-ai-dsh-session-query/understand-the-implementation/corpus-resolution:
-  en: efa560c55a869c71
-  zh: 451eb107825856ac
+  en: b7270c252d91ad6c
+  zh: c7076fbe94f025b6
 /deepseek-ai-dsh-session-query/understand-the-implementation/observation-cache:
   en: abe122deb81566e5
   zh: 4c4f327f2ee1144e

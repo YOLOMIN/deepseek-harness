@@ -146,7 +146,6 @@ footer { padding: 0 24px 24px; text-align: center; color: var(--muted); font-siz
 <h2 id="setup-title">接入与开发</h2>
 <nav class="setup-actions" aria-label="接入与开发">
 <a class="button" href="/platform-setup">平台对接配置</a>
-<a class="button" href="/api-docs">对外 API 说明</a>
 </nav>
 <p class="hint">首次接入不依赖平台登录；配置修改需要 DSH 部署管理员认证。</p>
 </section>

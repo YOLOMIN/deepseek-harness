@@ -28,6 +28,8 @@ export interface NativeSessionExecutionOptions {
   readonly allowsManagedTool?: (name: string) => boolean
   /** Verify explicit presets against the server-owned operations registry. */
   readonly allowPreset?: (presetId: string) => Promise<boolean>
+  /** Identify a persisted DSH-local owner whose delegation is installed by the Gateway. */
+  readonly allowLocal?: (owner: number) => Promise<boolean>
   /** Revalidate the admitted Peer before entering its operation. */
   readonly authorize: <T>(
     peer: PeerScope,
@@ -160,6 +162,7 @@ export function installNativeSessionExecution(
       const operation = current.getStore()
       if (operation === undefined || operation.delegation.uid !== owner
         || operation.delegation.signal.aborted) {
+        if (await options.allowLocal?.(owner) === true) return
         throw new Error('Verified platform delegation is required')
       }
       await prepare(id, operation.delegation)
@@ -171,7 +174,7 @@ export function installNativeSessionExecution(
       const operation = current.getStore()
       const owner = options.owners.owner(agent.id)
       if (operation === undefined) {
-        if (owner !== undefined) {
+        if (owner !== undefined && await options.allowLocal?.(owner) !== true) {
           throw new Error('Verified platform delegation is required')
         }
         return

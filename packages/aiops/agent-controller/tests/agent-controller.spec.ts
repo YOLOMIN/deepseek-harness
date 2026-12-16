@@ -107,6 +107,16 @@ describe('AiopsAgentController', () => {
     expect(agents).toEqual([])
   })
 
+  it('formats the default persona into readable operational sections', () => {
+    const persona = DEFAULT_SEED_AGENTS[0]?.personaPrefix ?? ''
+    for (const heading of ['【角色定位】', '【问题分派】', '【诊断流程】', '【处置与审批】']) {
+      expect(persona).toContain(heading)
+    }
+    expect(persona).toContain('应用层 / 集群管理层 → HPC 智能体')
+    expect(persona).toContain('系统环境层 / 硬件层 → 系统智能体')
+    expect(persona.split('\n').filter(line => line.trim() === '').length).toBeGreaterThanOrEqual(3)
+  })
+
   it('seeds the default 运维智能体 on first boot and keeps it editable', async () => {
     const home = await mkdtemp(join(tmpdir(), 'dsh-aiops-seed-'))
     cleanups.push(() => rm(home, { recursive: true, force: true }))

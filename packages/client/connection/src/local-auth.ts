@@ -48,6 +48,14 @@ export class LocalUserStore {
     } catch (error: unknown) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
     }
+    if (defaultUsername !== '' && defaultUsername !== 'admin' && !store.users.has(defaultUsername)) {
+      const legacy = store.users.get('admin')
+      if (legacy !== undefined) {
+        store.users.delete('admin')
+        store.users.set(defaultUsername, { ...legacy, username: defaultUsername })
+        await store.persist()
+      }
+    }
     if (store.users.size === 0 && defaultUsername !== '' && defaultPassword !== '') {
       await store.createUser(defaultUsername, defaultPassword, 'admin')
     }
@@ -71,6 +79,11 @@ export class LocalUserStore {
     const user = this.users.get(username)
     if (user === undefined || !passwordMatches(password, user.passwordHash)) return undefined
     return { role: user.role }
+  }
+
+  /** Return the first administrator used by launch-token sessions. */
+  administratorName(): string | undefined {
+    return Array.from(this.users.values()).find(user => user.role === 'admin')?.username
   }
 
   /** Return whether an account exists. */

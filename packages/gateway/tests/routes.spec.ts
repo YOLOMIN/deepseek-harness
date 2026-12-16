@@ -3,16 +3,15 @@ import { Socket } from 'node:net';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { Context } from '@deepseek-ai/cordis';
 import { SessionId } from '@deepseek-ai/dsh-session/types';
-import type { PeerScope } from '@deepseek-ai/dsh-typert-protocol';
+import { RemoteError, type PeerScope } from '@deepseek-ai/dsh-typert-protocol';
 import { HostConnectionService } from '../../client/connection/src/rpc-host.ts';
 import RemoteAccessService from '@deepseek-ai/dsh-api-remote-access';
 import { LocalCredentialProvider } from '@deepseek-ai/dsh-credentials-local';
 import WebServer from '@deepseek-ai/dsh-host-webserver';
 import { Config, apply, inject } from '../src/index.ts';
-import { parseExecActions, shouldPushSolution } from '../src/index.ts';
 const cleanups: Array<() => Promise<unknown>> = [];
 afterEach(async () => {
   while (cleanups.length) {
@@ -31,6 +30,8 @@ async function fixture(
   gatewayTokens: string[] = ['gateway-secret'],
   browserTarget = '',
   platformSettings: Record<string, unknown> = {},
+  approvalEvents: Array<Record<string, unknown>> = [],
+  staleNativeOwner = false,
 ) {
   const home = await mkdtemp(join(tmpdir(), 'dsh-aiops-gateway-'));
   if (history !== undefined) {
@@ -48,7 +49,13 @@ async function fixture(
   if (nativeOwner) {
     await writeFile(
       join(home, 'native-session-owners.json'),
-      JSON.stringify({ version: 1, sessions: [{ id: 'persisted-native', uid: 1 }] }),
+      JSON.stringify({
+        version: 1,
+        sessions: [
+          { id: 'persisted-native', uid: 1 },
+          ...(staleNativeOwner ? [{ id: 'stale-native', uid: 1 }] : []),
+        ],
+      }),
       'utf8',
     );
   }
@@ -56,6 +63,7 @@ async function fixture(
   const redeemed = new Set<string>();
   let identityValid = true;
   const revokedSubjects = new Set<string>();
+  const mcpHeaders: Array<{ authorization: string | undefined; user: string | undefined }> = [];
   const upstream = createServer(
     (req, res) => {
       if (req.url === '/api/aiops/ticket-login') {
@@ -116,8 +124,27 @@ async function fixture(
         );
         return;
       }
+      if (req.url === '/mcp') {
+        mcpHeaders.push({
+          authorization: req.headers.authorization,
+          user: req.headers['x-scmms-user'] as string | undefined,
+        });
+        const chunks: Buffer[] = [];
+        req.on('data', (chunk: Buffer) => chunks.push(Buffer.from(chunk)));
+        req.on('end', () => {
+          const body = JSON.parse(Buffer.concat(chunks).toString()) as {
+            params?: { name?: string }
+          };
+          const result = body.params?.name === 'list_assets'
+            ? { structuredContent: [{ id: 1, name: 'node-a', ip: '10.0.0.1' }] }
+            : { structuredContent: { output: '[exit=0]', exit_code: 0 } };
+          res.setHeader('Content-Type', 'application/json');
+          res.end(JSON.stringify({ jsonrpc: '2.0', id: 1, result }));
+        });
+        return;
+      }
       if (req.url === '/api/aiops/health') {
-        res.end('{"status":0,"msg":"","data":{"service":"platform"}}');
+        res.end('{"ok":true}');
       }
       else {
         res.statusCode = 404;
@@ -143,6 +170,7 @@ async function fixture(
   const ctx = new Context();
   ctx.provide('agents', { get: () => undefined } as never);
   ctx.provide('tools', {} as never);
+  ctx.provide('approval', { request: vi.fn(), respond: vi.fn(() => true) } as never);
   ctx.provide(
     'aiopsMcpController',
     {
@@ -152,7 +180,25 @@ async function fixture(
     } as never,
   );
   const gatewayInvoke = vi.fn(async (_request: { peer: PeerScope }) => ({ accepted: true }));
-  ctx.provide('typertGateway', { invoke: gatewayInvoke } as never);
+  ctx.provide('typertGateway', {
+    invoke: gatewayInvoke,
+    stream: async (request: { args: { request: { address: { sessionId: string } } } }) => {
+      if (staleNativeOwner && request.args.request.address.sessionId === 'stale-native') {
+        throw new RemoteError('session/not-found', 'session "stale-native" not found', { sessionId: SessionId('stale-native') });
+      }
+      return {
+        [Symbol.asyncIterator]: async function* () {
+          yield {
+            type: 'snapshot',
+            header: { createdAt: 1 },
+            cursor: 0,
+            records: approvalEvents.map((event, index) => ({ event: { ...event, seq: index } })),
+            hasMore: false,
+          };
+        },
+      };
+    },
+  } as never);
   ctx.provide(
     'workspaceRegistry',
     {
@@ -174,7 +220,7 @@ async function fixture(
   const connection = new HostConnectionService(
     ctx,
     ['localhost:3080'],
-    { isAuthenticated: () => false, authenticateApi: () => undefined } as never,
+    { isAuthenticated: () => isolated, authenticateApi: () => undefined } as never,
   );
   new RemoteAccessService(ctx);
   const web = ctx.plugin(WebServer, { host: '127.0.0.1', port: 0 });
@@ -228,6 +274,9 @@ async function fixture(
   }
   return {
     origin: `http://127.0.0.1:${relayCtx.webServer.port}`,
+    upstreamOrigin: `http://127.0.0.1:${address.port}`,
+    mcpHeaders,
+    home,
     plugin,
     attached,
     workspacePaths,
@@ -243,24 +292,26 @@ async function fixture(
     },
   };
 }
-it(
-  'reports upstream health through the isolated webServer',
-  async () => {
-    const { origin } = await fixture();
-    const response = await fetch(`${origin}/health`);
-    expect(response.status).toBe(200);
-    expect(await response.json()).toMatchObject({ ok: true, upstream: 200, gateway: 'gateway' });
-  },
-);
-it(
-  'reports an unavailable upstream instead of only reporting the local process healthy',
-  async () => {
-    const { origin } = await fixture(false);
-    const response = await fetch(`${origin}/health`);
-    expect(response.status).toBe(502);
-    expect(await response.json()).toMatchObject({ ok: false });
-  },
-);
+it('reports only local Gateway health without contacting the upstream', async () => {
+  const { origin } = await fixture(false);
+  const response = await fetch(`${origin}/health`);
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual({ ok: true, gateway: 'gateway' });
+});
+it('checks only platform health without credentials or MCP initialization', async () => {
+  const { ctx, upstreamOrigin, mcpHeaders } = await fixture(true, undefined, true);
+  const response = await fetch(
+    `http://127.0.0.1:${ctx.webServer.port}/api/platform-proxy/health`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ origin: upstreamOrigin }),
+    },
+  );
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({ status: 0 });
+  expect(mcpHeaders).toEqual([]);
+});
 it(
   'reports a missing Copilot message without changing the HTTP protocol',
   async () => {
@@ -277,6 +328,48 @@ it(
     expect(await response.json()).toEqual({ status: -1, msg: 'Gateway异常：缺少 message' });
   },
 );
+it('accepts the generic user header on private Gateway routes', async () => {
+  const { origin } = await fixture();
+  const response = await fetch(`${origin}/api/aiops/sessions`, {
+    headers: { Authorization: 'Bearer gateway-secret', user: 'test-operator' },
+  });
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual({ status: 0, msg: '', data: [] });
+});
+it('lists pending native approvals without historical solution receipts', async () => {
+  const { origin, userFetch } = await fixture(
+    true, undefined, false, 1, true, false, false, ['gateway-secret'], '', {},
+    [{
+      type: 'approval/asked', time: 2,
+      data: { id: 'approval-pending', toolName: 'mcp__ops__run_script', callId: 'call-pending', reason: '执行空操作' },
+    }],
+  );
+  const response = await userFetch(`${origin}/api/aiops/approvals`);
+  const body = await response.json() as { data: Array<Record<string, unknown>> };
+  expect(body.data).toHaveLength(1);
+  expect(body.data[0]).toMatchObject({ id: 'call-pending', status: 'pending' });
+  const other = await fetch(`${origin}/api/aiops/approvals`, {
+    headers: { Authorization: 'Bearer gateway-secret', user: 'user-two' },
+  });
+  const otherReply = await other.json() as { data?: unknown[] };
+  expect(otherReply.data).toEqual([]);
+  expect((await userFetch(`${origin}/api/aiops/solutions`)).status).toBe(404);
+});
+it('skips only missing native sessions when projecting approvals', async () => {
+  const { origin, userFetch } = await fixture(
+    true, undefined, false, 1, true, false, false, ['gateway-secret'], '', {},
+    [{
+      type: 'approval/asked', time: 2,
+      data: { id: 'approval-pending', toolName: 'mcp__ops__run_script', callId: 'call-pending' },
+    }],
+    true,
+  );
+  const response = await userFetch(`${origin}/api/aiops/approvals`);
+  const body = await response.json() as { status: number; data: Array<Record<string, unknown>> };
+  expect(body.status).toBe(0);
+  expect(body.data).toHaveLength(1);
+  expect(body.data[0]).toMatchObject({ id: 'call-pending', status: 'pending' });
+});
 it('lists an empty Copilot session history before the first prompt', async () => {
   const { origin, userFetch } = await fixture();
   const response = await userFetch(`${origin}/api/aiops/sessions`);
@@ -340,56 +433,6 @@ it('validates the session id on Copilot cancellation', async () => {
   });
   expect(await response.json()).toEqual({ status: -1, msg: 'Gateway异常：缺少 sessionId' });
 });
-describe(
-  'parseExecActions',
-  () => {
-    const NL = String.fromCharCode(10);
-    const fence = (body: string) => '```json exec_actions' + NL + body + NL + '```';
-    const fenceJson = (body: string) => '```json' + NL + body + NL + '```';
-    it(
-      'parses the persona-styled exec_actions fenced block',
-      () => {
-        const plan = 'plan text' + NL + fence(
-          '[{"node":"kylinsec","cmd":"uptime","reason":"baseline"},{"node":"kylinsec","cmd":"df -h"}]',
-        );
-        const actions = parseExecActions(plan);
-        expect(actions).toHaveLength(2);
-        expect(actions[0]).toEqual({ node: 'kylinsec', cmd: 'uptime', reason: 'baseline' });
-        expect(actions[1]).toEqual({ node: 'kylinsec', cmd: 'df -h' });
-      },
-    );
-    it(
-      'accepts a bare fenced array and an exec_actions object form',
-      () => {
-        expect(parseExecActions(fenceJson('[{"node":"n1","cmd":"uptime"}]'))).toHaveLength(1);
-        expect(parseExecActions(fenceJson('{"exec_actions":[{"node":"n1","cmd":"uptime"}]}')))
-          .toHaveLength(
-            1,
-          );
-      },
-    );
-    it(
-      'drops invalid entries and returns an empty list when no block exists',
-      () => {
-        expect(parseExecActions('no fenced block')).toEqual([]);
-        const actions = parseExecActions(
-          fenceJson('[{"node":"","cmd":"x"},{"cmd":"y"},{"node":"n1","cmd":"uptime"}]'),
-        );
-        expect(actions).toEqual([{ node: 'n1', cmd: 'uptime' }]);
-      },
-    );
-    it(
-      'pushes only responses containing executable fault-remediation actions',
-      () => {
-        expect(shouldPushSolution('收到，连接正常。')).toBe(false);
-        expect(shouldPushSolution(fence('[{"node":"n1","cmd":"uptime","reason":"检查节点"}]')))
-          .toBe(
-            true,
-          );
-      },
-    );
-  },
-);
 it(
   'registers the platform workspace and accounts persisted Copilot history',
   async () => {
@@ -467,7 +510,7 @@ it(
       'overview',
       'session',
       'cancel',
-      'solutions/x/executions',
+      'approvals/x/executions',
     ]) {
       for (const token of ['', 'forged']) {
         const response = await fetch(
@@ -575,6 +618,47 @@ it(
       'Verified platform delegation is required',
     );
     await plugin.dispose();
+    await expect(ctx.serial('api-session/activating', SessionId('persisted-native'))).resolves.toBeUndefined();
+  },
+);
+it(
+  'restores a mapped local account without requiring an external platform delegation',
+  async () => {
+    const { ctx } = await fixture(
+      true, undefined, true, 1, true, false, false, ['gateway-secret'], '',
+      { localPlatformUsers: { admin: 'test-operator' } },
+    );
+    await expect(ctx.serial('api-session/activating', SessionId('persisted-native'))).resolves.toBeUndefined();
+  },
+);
+it(
+  'restores an externally created session for the same DSH-local platform account',
+  async () => {
+    const { ctx, home } = await fixture(
+      true, undefined, true, 1, true, false, false, ['gateway-secret'], '',
+      { localPlatformUsers: { admin: 'test-operator' } },
+    );
+    const { ExternalUserIds } = await import('../src/external-identity.ts');
+    const ids = await ExternalUserIds.open(join(home, 'external-user-ids.json'));
+    expect(await ids.assign('test-operator')).toBe(1);
+    expect(await ids.assign('dsh-local:admin')).toBe(2);
+    const next = vi.fn(async () => ({ accepted: true as const }));
+    await ctx.waterfall('api-session/prompting', {
+      invocation: {
+        request: { namespace: 'session', method: 'prompt', args: {} },
+        service: 'sessionController',
+        peer: {
+          id: 'local-admin' as never, ctx, principal: { kind: 'owner', username: 'admin' },
+          signal: new AbortController().signal, interactions: 'none', dispose: async () => { },
+        },
+        signal: new AbortController().signal,
+        uplink: <T>() => ({ async *[Symbol.asyncIterator](): AsyncGenerator<T> { } }),
+      },
+      request: {
+        sessionId: SessionId('persisted-native'), requestId: 'local-continue' as never,
+        mode: 'queue', content: [{ type: 'text', text: 'continue' }],
+      },
+    }, next);
     await expect(ctx.serial('api-session/activating', SessionId('persisted-native'))).resolves.toBeUndefined();
   },
 );
@@ -790,7 +874,9 @@ it(
       `http://127.0.0.1:${web.port}/platform-auth/identity`,
       { method: 'POST', headers: { cookie, Origin: 'http://localhost:3080' }, body: '{}' },
     );
-    const identity = await ownIdentity.json() as { result?: { ok?: boolean; value?: { name?: string } } };
+    const identity = await ownIdentity.json() as {
+      result?: { ok?: boolean; value?: { name?: string } }
+    };
     expect(identity.result?.ok).toBe(true);
     expect(identity.result?.value?.name).toBe('operator');
     expect(
@@ -803,7 +889,7 @@ it(
     );
     const anonymous = connection.admit({ headers: { host: 'localhost:3080' } });
     expect('rejection' in anonymous).toBe(true);
-    if ('rejection' in anonymous) expect(anonymous.rejection).toBe(401);
+    if ('rejection' in anonymous) {expect(anonymous.rejection).toBe(401);}
     revokeIdentity();
     const revoked = await fetch(
       `http://127.0.0.1:${web.port}/platform-auth/identity`,
@@ -1019,3 +1105,129 @@ it(
     expect(response.status).toBe(400);
   },
 );
+
+it('approves a native request and reads its matching tool result', async () => {
+  const { origin, userFetch, ctx } = await fixture(
+    true, undefined, false, 1, true, false, false, ['gateway-secret'], '', {},
+    [
+      { type: 'tool/call', time: 1, data: { callId: 'call-done', name: 'mcp__ops__run_script', arguments: '{"asset_id":1,"script":"true"}' } },
+      { type: 'approval/asked', time: 2, data: { id: 'approval-done', toolName: 'mcp__ops__run_script', callId: 'call-done' } },
+      { type: 'approval/decided', time: 3, data: { id: 'approval-done', outcome: 'allowed-once' } },
+      { type: 'tool/result', time: 4, data: { message: { source: { callId: 'call-done' }, isError: false, content: [{ type: 'text', text: 'ok' }] } } },
+      { type: 'approval/asked', time: 5, data: { id: 'approval-pending', toolName: 'mcp__ops__run_script', callId: 'call-pending' } },
+    ],
+  );
+  const detail = await userFetch(`${origin}/api/aiops/approvals/call-pending`);
+  expect(detail.status).toBe(200);
+  expect(await detail.json()).toMatchObject({ status: 0, data: { id: 'call-pending', status: 'pending' } });
+  const approved = await userFetch(`${origin}/api/aiops/approvals/call-pending/approve`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reason: '确认执行' }),
+  });
+  expect(await approved.json()).toMatchObject({ status: 0, data: { id: 'call-pending', status: 'approved' } });
+  expect(ctx.approval.respond).toHaveBeenCalledWith('call-pending', 'allowed-once');
+  const executions = await userFetch(`${origin}/api/aiops/approvals/call-done/executions`);
+  const executionBody = await executions.json() as { data: Array<Record<string, unknown>> };
+  expect(executionBody.data).toHaveLength(1);
+  expect(executionBody.data[0]).toMatchObject({ isError: false });
+  const other = await fetch(`${origin}/api/aiops/approvals/call-done`, {
+    headers: { Authorization: 'Bearer gateway-secret', 'X-SCMMS-User': 'user-two' },
+  });
+  expect(other.status).toBe(404);
+});
+
+it('answers existing platform permission cards through the same native approval', async () => {
+  const { origin, userFetch, ctx } = await fixture(
+    true, undefined, false, 1, true, false, false, ['gateway-secret'], '', {},
+    [
+      { type: 'approval/asked', time: 1, data: { id: 'approval-allow', toolName: 'mcp__ops__run_script', callId: 'call-allow' } },
+      { type: 'approval/asked', time: 2, data: { id: 'approval-reject', toolName: 'mcp__ops__run_script', callId: 'call-reject' } },
+    ],
+  );
+  const allowed = await userFetch(`${origin}/api/aiops/permission`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ requestId: 'call-allow', allow: true }),
+  });
+  expect(allowed.status).toBe(200);
+  expect(await allowed.json()).toMatchObject({ status: 0, data: { id: 'call-allow', status: 'approved' } });
+  expect(ctx.approval.respond).toHaveBeenCalledWith('call-allow', 'allowed-once');
+  const rejected = await userFetch(`${origin}/api/aiops/permission`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ requestId: 'call-reject', allow: false }),
+  });
+  expect(rejected.status).toBe(200);
+  expect(await rejected.json()).toMatchObject({ status: 0, data: { id: 'call-reject', status: 'rejected' } });
+  expect(ctx.approval.respond).toHaveBeenCalledWith('call-reject', 'rejected');
+  const foreign = await fetch(`${origin}/api/aiops/permission`, {
+    method: 'POST',
+    headers: {
+      Authorization: 'Bearer gateway-secret', 'X-SCMMS-User': 'user-two', 'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ requestId: 'call-allow', allow: true }),
+  });
+  expect(foreign.status).toBe(404);
+});
+
+it('resolves a legacy permission proxy request from its unique pending call owner', async () => {
+  const { origin, userFetch, ctx } = await fixture(
+    true, undefined, false, 1, true, false, false, ['gateway-secret'], '', {},
+    [{
+      type: 'approval/asked', time: 1,
+      data: { id: 'approval-legacy', toolName: 'mcp__ops__run_script', callId: 'call-legacy' },
+    }],
+  );
+  await userFetch(`${origin}/api/aiops/approvals`);
+  const response = await fetch(`${origin}/api/aiops/permission`, {
+    method: 'POST',
+    headers: { Authorization: 'Bearer gateway-secret', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ requestId: 'call-legacy', allow: true }),
+  });
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({ status: 0, data: { id: 'call-legacy', status: 'approved' } });
+  expect(ctx.approval.respond).toHaveBeenCalledWith('call-legacy', 'allowed-once');
+  const unknown = await fetch(`${origin}/api/aiops/permission`, {
+    method: 'POST',
+    headers: { Authorization: 'Bearer gateway-secret', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ requestId: 'call-unknown', allow: true }),
+  });
+  expect(unknown.status).toBe(400);
+});
+
+it('deduplicates rotated subjects belonging to the same native approval owner', async () => {
+  const { origin, userFetch, ctx } = await fixture(
+    true, undefined, false, 1, true, false, false, ['gateway-secret'], '', {},
+    [{
+      type: 'approval/asked', time: 1,
+      data: { id: 'approval-rotated', toolName: 'mcp__ops__run_script', callId: 'call-rotated' },
+    }],
+  );
+  await userFetch(`${origin}/api/aiops/approvals`);
+  const rotated = await fetch(`${origin}/api/aiops/approvals`, {
+    headers: { Authorization: 'Bearer gateway-secret', 'X-SCMMS-User': 'user-one' },
+  });
+  expect(rotated.status).toBe(200);
+  const response = await fetch(`${origin}/api/aiops/permission`, {
+    method: 'POST',
+    headers: { Authorization: 'Bearer gateway-secret', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ requestId: 'call-rotated', allow: true }),
+  });
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({ status: 0, data: { id: 'call-rotated', status: 'approved' } });
+  expect(ctx.approval.respond).toHaveBeenCalledTimes(1);
+  expect(ctx.approval.respond).toHaveBeenCalledWith('call-rotated', 'allowed-once');
+});
+
+it('returns an existing matching decision without settling or executing twice', async () => {
+  const { origin, userFetch, ctx } = await fixture(
+    true, undefined, false, 1, true, false, false, ['gateway-secret'], '', {},
+    [
+      { type: 'approval/asked', time: 1, data: { id: 'approval-done', toolName: 'mcp__ops__run_script', callId: 'call-done' } },
+      { type: 'approval/decided', time: 2, data: { id: 'approval-done', outcome: 'allowed-once' } },
+    ],
+  );
+  const response = await userFetch(`${origin}/api/aiops/approvals/call-done/approve`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({}),
+  });
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({ status: 0, data: { id: 'call-done', status: 'approved' } });
+  expect(ctx.approval.respond).not.toHaveBeenCalled();
+});

@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Mount the agent-activity log query for the Platform operations console. The package projects committed session events of the console-managed agents (plus the inner A2A delegation targets) into log rows — turn boundaries, committed model output, interrupted attempts, and tool results paired with their calls — and serves filtered, paged queries through the `aiopsLogs` Remote namespace. Reads compute from the durable session logs on every query; there is no shadow store to drift, and the console's detail action opens the owning session's trace.
+Mount the agent-activity log query for the Platform operations console. The package projects committed session events of the console-managed agents (plus the inner A2A delegation targets) into log rows — turn boundaries, committed model output, interrupted attempts, and tool results paired with their calls — and serves filtered, paged queries through the `aiopsLogs` Remote namespace. Each query uses one bounded-concurrency batch observation and retains only projected rows rather than copying complete session logs; there is no shadow store to drift, and the console's detail action opens the owning session's trace.
 
 ## Table of Contents
 
@@ -39,7 +39,7 @@ No model request prefix changes.
 
 <a id="known-limitations-and-deferred-work"></a>
 
-- Each query rereads the newest `maxSessions` session logs; a generated projection store is deferred until volumes justify it.
+- Each query still inspects the newest `maxSessions` session logs; batch projection removes repeated metadata listings and full-log clones, while a generated projection store remains deferred until volumes justify it.
 - Knowledge-retrieval (RAG) rows appear once the recall pipeline commits its own session events.
 - Log detail stays in the owning session's trace view; the module does not duplicate a full log browser.
 

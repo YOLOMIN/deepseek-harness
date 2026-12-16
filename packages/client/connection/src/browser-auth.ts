@@ -31,9 +31,11 @@ interface BrowserCookiePayload {
   readonly authority: string
   readonly issuedAt: number
   readonly expiresAt: number
+  readonly username?: string
+  readonly role?: 'admin' | 'user'
 }
 
-interface ApiCookiePayload extends Omit<BrowserCookiePayload, 'version'> {
+interface ApiCookiePayload extends Omit<BrowserCookiePayload, 'version' | 'username' | 'role'> {
   readonly version: 2
   readonly id: PeerId
 }
@@ -175,7 +177,12 @@ function decodeCookie(value: string, secret: Buffer): CookiePayload | undefined 
     || typeof decoded.issuedAt !== 'number' || !Number.isSafeInteger(decoded.issuedAt)
     || typeof decoded.expiresAt !== 'number' || !Number.isSafeInteger(decoded.expiresAt)) return undefined
   const payload = { authority: decoded.authority, issuedAt: decoded.issuedAt, expiresAt: decoded.expiresAt }
-  if (decoded.version === COOKIE_PAYLOAD_VERSION) return { version: COOKIE_PAYLOAD_VERSION, ...payload }
+  if (decoded.version === COOKIE_PAYLOAD_VERSION) {
+    if (decoded.username === undefined) return { version: COOKIE_PAYLOAD_VERSION, ...payload }
+    if (typeof decoded.username !== 'string' || decoded.username === ''
+      || (decoded.role !== 'admin' && decoded.role !== 'user')) return undefined
+    return { version: COOKIE_PAYLOAD_VERSION, ...payload, username: decoded.username, role: decoded.role }
+  }
   if (typeof decoded.id !== 'string' || decoded.id.length === 0) return undefined
   return { version: 2, ...payload, id: decoded.id as PeerId }
 }
@@ -244,16 +251,30 @@ export class BrowserAuth {
   }
 
   /** Return the currently authenticated local account from the request cookie. */
-  currentLocalUser(req: ConnectionIndexRequest, secure: boolean): { readonly name: string, readonly role: number, readonly providerId: string } | null {
-    if (!this.isAuthenticated(req, secure)) return null
-    return { name: 'admin', role: 1, providerId: 'dsh-local' }
+  currentLocalUser(req: ConnectionIndexRequest, secure: boolean): {
+    readonly name: string
+    readonly role: number
+    readonly providerId: string
+  } | null {
+    const payload = this.authenticate(req, secure)
+    if (payload?.version !== COOKIE_PAYLOAD_VERSION) return null
+    const username = payload.username ?? this.localUsers?.administratorName()
+    if (username === undefined) return null
+    if (this.localUsers !== undefined && !this.localUsers.has(username)) return null
+    const role = payload.role ?? 'admin'
+    return { name: username, role: role === 'admin' ? 1 : 0, providerId: 'dsh-local' }
   }
 
   /** Mint a signed session cookie for a successfully authenticated local user. */
-  mintSession(authority: string, secure: boolean): { readonly value: string, readonly cookie: string, readonly expiresAt: number } {
+  mintSession(
+    authority: string,
+    secure: boolean,
+    username: string,
+    role: 'admin' | 'user',
+  ): { readonly value: string; readonly cookie: string; readonly expiresAt: number } {
     const issuedAt = Date.now()
     const expiresAt = issuedAt + this.maxAgeMilliseconds
-    const value = encodeCookie({ version: COOKIE_PAYLOAD_VERSION, authority, issuedAt, expiresAt }, this.secret)
+    const value = encodeCookie({ version: COOKIE_PAYLOAD_VERSION, authority, issuedAt, expiresAt, username, role }, this.secret)
     return {
       value,
       cookie: sessionCookie(cookieName(authority), value, expiresAt, Math.floor(this.maxAgeMilliseconds / 1000), secure),

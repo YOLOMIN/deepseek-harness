@@ -57,6 +57,8 @@ interface SessionSurfaceSnapshot {
 }
 ```
 
+`projectSessions(ids, project, signal?)` 是通用的同步批量折叠操作。其 `LogicalSessionSource` 只在投影回调执行期间借用 header 与原始事件，回调拥有自己保留的所有值。每个唯一 id 按顺序产生一个 `LogicalProjectionResult<Value>`；来源读取或投影失败只影响对应 id，而取消会拒绝整个批次。
+
 `SessionTitleObservation` 将同样的原子观测规则应用于标题折叠，使执行授权检查的消费方能够验证提供标题的源 header。批量读取会按顺序为每个唯一请求 id 返回一个 `SessionTitleObservationResult`：操作失败只影响对应 id，而取消会拒绝整个操作。
 
 ```ts type-equiv

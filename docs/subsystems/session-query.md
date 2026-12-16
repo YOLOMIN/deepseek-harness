@@ -57,6 +57,8 @@ interface SessionSurfaceSnapshot {
 }
 ```
 
+`projectSessions(ids, project, signal?)` is the generic synchronous batch fold. Its `LogicalSessionSource` lends a header and raw events only for the projector call, which owns every value it retains. Each unique id produces an ordered `LogicalProjectionResult<Value>`; source or projector failures remain local to that id, while cancellation rejects the whole batch.
+
 `SessionTitleObservation` applies the same atomic-observation rule to title folding, so an authorization consumer can validate the source header that supplied the title. Batch reads return one ordered `SessionTitleObservationResult` per unique requested id: operational failures remain local to that id, while cancellation rejects the complete operation.
 
 ```ts type-equiv

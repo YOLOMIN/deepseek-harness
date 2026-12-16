@@ -1,4 +1,5 @@
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
+import type { NativeDelegation } from '@deepseek-ai/dsh-aiops-agent-controller/diagnosis';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 
@@ -32,7 +33,7 @@ export function hasValidSubjectKey(keyHex: string): boolean {
 
 /** Issue a platform-compatible sealed subject for an authenticated connection probe. */
 export function sealExternalSubject(loginName: string, keyHex: string): string {
-  if (!hasValidSubjectKey(keyHex) || loginName === '') throw new Error('Invalid platform subject configuration');
+  if (!hasValidSubjectKey(keyHex) || loginName === '') {throw new Error('Invalid platform subject configuration');}
   const nonce = randomBytes(NONCE_BYTES);
   const cipher = createCipheriv('aes-256-gcm', Buffer.from(keyHex, 'hex'), nonce);
   const encrypted = cipher.update(loginName, 'utf8');
@@ -69,11 +70,9 @@ export function decryptExternalSubject(subject: string, keyHex: string): string 
 }
 
 /**
- * Ask the platform MCP endpoint whether the subject is still admitted.
- * The platform authenticates the bearer token and decrypts the subject on every call,
- * so a successful initialize proves the account is currently valid.
+ * Ask the platform MCP endpoint whether the user subject is still admitted.
  * @param config - Platform connection settings.
- * @param subject - Sealed subject issued by the platform.
+ * @param subject - User delegation supplied by the platform.
  * @returns `true` only when the platform answers a JSON-RPC result.
  */
 export async function probePlatformSubject(
@@ -212,5 +211,30 @@ export async function resolveExternalIdentity(
     username: loginName,
     role: 0,
     manageConsole: config.consoleAdminUsers.includes(loginName),
+  };
+}
+
+/** Account mapping for a DSH-local user approved to use platform execution. */
+export interface LocalSolutionIdentityConfig {
+  readonly localPlatformUsers: Record<string, string>
+  readonly userSubjectKey: string
+}
+
+/** Build a local-user delegation only from an explicit platform-account mapping. */
+export async function createLocalSolutionDelegation(
+  username: string,
+  config: LocalSolutionIdentityConfig,
+  ids: ExternalUserIds,
+  signal: AbortSignal,
+): Promise<NativeDelegation> {
+  const platformLogin = config.localPlatformUsers[username];
+  if (platformLogin === undefined) {
+    throw new Error(`本地账户 ${username} 未配置集中运维账户映射`);
+  }
+  return {
+    uid: await ids.assign(platformLogin),
+    username,
+    token: sealExternalSubject(platformLogin, config.userSubjectKey),
+    signal,
   };
 }

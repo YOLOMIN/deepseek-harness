@@ -454,7 +454,7 @@ export type PeerId = Branded<'PeerId'>
  */
 export interface PrincipalMap {
   /** The local user who owns this Host. */
-  owner: { readonly kind: 'owner' }
+  owner: { readonly kind: 'owner'; readonly username?: string }
 }
 
 /** One caller identity; the authorization layer reads only this. */

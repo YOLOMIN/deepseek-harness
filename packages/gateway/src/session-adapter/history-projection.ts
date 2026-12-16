@@ -9,8 +9,6 @@ interface HistoryMessage {
   text: string
   time: number
   finishedAt?: number
-  solution?: Record<string, unknown>
-  solutions?: Array<Record<string, unknown>>
   tools?: Array<{ name: string; done: boolean }>
 }
 
@@ -47,7 +45,6 @@ export function projectNativeHistory(
   createdAt: number,
   events: readonly SessionWireEvent[],
   now = Date.now(),
-  solutionFor?: (turn: number) => Record<string, unknown> | undefined,
 ): NativeHistory {
   const messages: HistoryMessage[] = [];
   const seen = new Set<string>();
@@ -61,7 +58,6 @@ export function projectNativeHistory(
     completed: boolean
     answer?: HistoryMessage
     calls: Map<string, { name: string; tool: { name: string; done: boolean } }>
-    solutionIds: Set<string>
   }>();
   let open: number | undefined;
   let latest: number | undefined;
@@ -82,7 +78,7 @@ export function projectNativeHistory(
       open = data.turn;
       turns.set(
         open,
-        { start: event.time, completed: false, calls: new Map(), solutionIds: new Set() },
+        { start: event.time, completed: false, calls: new Map() },
       );
     } else if (event.type === 'agent/inbox/spliced'
       && (data.target === 'next-turn' || data.target === 'next-step')
@@ -142,23 +138,6 @@ export function projectNativeHistory(
       }
       turn.calls.delete(message.toolCallId as string);
       call.tool.done = true;
-      if (message.isError === true || !/(?:^|__)node-cmd-exec$/u.test(call.name)) {
-        continue;
-      }
-      const text = Array.isArray(message.content)
-        ? message.content.map(block => contentText([block])).join(String.fromCharCode(10))
-        : '';
-      const solutionId = /(?:^|\n)solution_id:\s*([A-Za-z0-9-]+)/u.exec(text)?.[1];
-      if (solutionId === undefined
-        || turn.solutionIds.has(solutionId)
-        || turn.answer === undefined) {
-        continue;
-      }
-      turn.solutionIds.add(solutionId);
-      const solution = { pushed: true, id: solutionId, actions: 1, source: 'mcp' }
-        ;
-      (turn.answer.solutions ??= []).push(solution);
-      turn.answer.solution ??= solution;
     } else if (event.type === 'turn/end' && typeof data.turn === 'number') {
       const turn = turns.get(data.turn);
       if (turn) {
@@ -166,11 +145,6 @@ export function projectNativeHistory(
         turn.completed = record(data.reason).kind === 'completed';
         if (turn.answer) {
           turn.answer.finishedAt = event.time;
-          const solution = solutionFor?.(data.turn);
-          if (solution !== undefined && turn.answer.solution === undefined) {
-            turn.answer.solution = solution;
-            turn.answer.solutions = [solution];
-          }
         }
       }
       if (open === data.turn) {
@@ -200,13 +174,12 @@ export function projectNativeHistory(
   };
 }
 
-/** Read a fixed log cut through the caller's non-activating authorized history API. */
-export async function readNativeHistory(
+/** Read raw Session events through the caller's non-activating authorized history API. */
+export async function readNativeEvents(
   ctx: Context,
   peer: PeerScope,
   id: SessionId,
-  solutionFor?: (turn: number) => Record<string, unknown> | undefined,
-): Promise<NativeHistory> {
+): Promise<{ createdAt: number; events: SessionWireEvent[] }> {
   const control = new AbortController();
   const source = await ctx.typertGateway.stream(
     {
@@ -261,11 +234,15 @@ export async function readNativeHistory(
     records = [...page.records, ...records];
     hasMore = page.hasMore;
   }
-  return projectNativeHistory(
-    id,
-    snapshot.header.createdAt,
-    records.map(entry => entry.event),
-    Date.now(),
-    solutionFor,
-  );
+  return { createdAt: snapshot.header.createdAt, events: records.map(entry => entry.event) };
+}
+
+/** Read a fixed log cut through the caller's non-activating authorized history API. */
+export async function readNativeHistory(
+  ctx: Context,
+  peer: PeerScope,
+  id: SessionId,
+): Promise<NativeHistory> {
+  const { createdAt, events } = await readNativeEvents(ctx, peer, id);
+  return projectNativeHistory(id, createdAt, events, Date.now());
 }
