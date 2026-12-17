@@ -106,7 +106,7 @@ export async function apply(ctx: Context): Promise<void> {
             name?: string
           }
         };
-        const delegation = req.headers['x-scmms-user'];
+        const delegation = req.headers.user;
         const token = typeof delegation === 'string' ? delegation : undefined;
         requests.push(
           { method: rpc.method, authorization: req.headers.authorization, user: token },

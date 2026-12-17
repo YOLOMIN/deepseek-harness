@@ -28,10 +28,11 @@ function fixture() {
 
 /** Stub globalThis.fetch with the given handler; restore in afterEach. */
 type FetchAnswer = { status?: number; json?: unknown; headers?: Record<string, string> }
-function stubFetch(handler: (url: string, init?: { method?: string; body?: string }) => FetchAnswer): void {
+type FetchInit = { method?: string; body?: string; headers?: Record<string, string> }
+function stubFetch(handler: (url: string, init?: FetchInit) => FetchAnswer): void {
   vi.stubGlobal('fetch', vi.fn(async (input: unknown, init?: unknown) => {
     const url = typeof input === 'string' ? input : (input as URL).toString()
-    const answer = handler(url, init as { method?: string; body?: string } | undefined)
+    const answer = handler(url, init as FetchInit | undefined)
     return new Response(JSON.stringify(answer.json ?? {}), {
       status: answer.status ?? 200,
       headers: answer.headers ?? {},
@@ -193,6 +194,25 @@ describe('AiopsMcpController.testSettings', () => {
 })
 
 describe('AiopsMcpController detail/connect guards', () => {
+  it('uses agentadm for management handshakes when no interactive user is present', async () => {
+    const { controller } = fixture()
+    controller.setManagementUser('agentadm')
+    controller.setManagementEndpoint('http://platform.example.test:9091', 'current-platform-token')
+    let managementUser: string | undefined
+    let authorization: string | undefined
+    stubFetch((url, init) => {
+      if (url.includes('/v0/servers')) return { json: { servers: [{ server: SERVER }] } }
+      if (JSON.parse(init?.body ?? '{}').method === 'initialize') {
+        managementUser = init?.headers?.user
+        authorization = init?.headers?.Authorization
+      }
+      return { json: { result: {} } }
+    })
+    await controller.connect({ name: SERVER.name })
+    expect(managementUser).toBe('agentadm')
+    expect(authorization).toBe('Bearer current-platform-token')
+  })
+
   it('serves detail for a known server and rejects unknown ones', async () => {
     const { controller } = fixture()
     stubFetch(() => ({ json: { servers: [{ server: SERVER }] } }))

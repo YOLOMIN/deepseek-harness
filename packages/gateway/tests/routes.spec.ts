@@ -101,7 +101,7 @@ async function fixture(
         return;
       }
       if (req.url === '/api/aiops/identity') {
-        const token = req.headers['x-aiops-delegation'] ?? req.headers['x-scmms-user'];
+        const token = req.headers['x-aiops-delegation'] ?? req.headers['user'];
         if (!identityValid || revokedSubjects.has(String(token))
           || (token !== 'user-one' && token !== 'user-one-new' && token !== 'user-two'
             && token !== 'test-operator')) {
@@ -125,10 +125,18 @@ async function fixture(
         return;
       }
       if (req.url === '/mcp') {
+        const token = typeof req.headers.user === 'string' ? req.headers.user : undefined;
         mcpHeaders.push({
           authorization: req.headers.authorization,
-          user: req.headers['x-scmms-user'] as string | undefined,
+          user: token,
         });
+        if (!identityValid || revokedSubjects.has(String(token))
+          || (token !== 'user-one' && token !== 'user-one-new' && token !== 'user-two'
+            && token !== 'test-operator')) {
+          res.statusCode = 401;
+          res.end('{}');
+          return;
+        }
         const chunks: Buffer[] = [];
         req.on('data', (chunk: Buffer) => chunks.push(Buffer.from(chunk)));
         req.on('end', () => {
@@ -175,6 +183,8 @@ async function fixture(
     'aiopsMcpController',
     {
       restoreConnections: async () => { },
+      setManagementUser: () => { },
+      setManagementEndpoint: () => { },
       allowsTool: () => false,
       mountForAgent: async () => { },
     } as never,
@@ -240,7 +250,7 @@ async function fixture(
     {
       nativeExecutionEnabled,
       browserTarget,
-      identityPath: '/api/aiops/identity',
+      consoleAdminUsers: consoleAdmin ? ['user-one'] : [],
       platformOrigin: healthy ? `http://127.0.0.1:${address.port}` : 'http://127.0.0.1:1',
       dshRoot: process.cwd(),
       sessionCwd: process.cwd(),
@@ -262,7 +272,7 @@ async function fixture(
   function userFetch(url: string, init: RequestInit = {}) {
     const headers = new Headers(init.headers);
     headers.set('Authorization', 'Bearer gateway-secret');
-    headers.set('X-SCMMS-User', 'test-operator');
+    headers.set('user', 'test-operator');
     if (url.endsWith('/api/aiops/chat') && typeof init.body === 'string') {
       const payload = JSON.parse(init.body) as Record<string, unknown>;
       if (payload.user === undefined) {
@@ -370,6 +380,18 @@ it('skips only missing native sessions when projecting approvals', async () => {
   expect(body.data).toHaveLength(1);
   expect(body.data[0]).toMatchObject({ id: 'call-pending', status: 'pending' });
 });
+it('replays an owned native session when the platform omits user on the history GET', async () => {
+  const { origin } = await fixture(true, undefined, true, 1, true);
+  const admitted = await fetch(`${origin}/api/aiops/sessions`, {
+    headers: { Authorization: 'Bearer gateway-secret', user: 'test-operator' },
+  });
+  expect(admitted.status).toBe(200);
+  const response = await fetch(`${origin}/api/aiops/session?sessionId=persisted-native&includeEvents=1&format=json`, {
+    headers: { Authorization: 'Bearer gateway-secret' },
+  });
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({ status: 0, data: { id: 'persisted-native' } });
+});
 it('lists an empty Copilot session history before the first prompt', async () => {
   const { origin, userFetch } = await fixture();
   const response = await userFetch(`${origin}/api/aiops/sessions`);
@@ -470,13 +492,13 @@ it(
     expect(legacy.status).toBe(401);
     const accepted = await fetch(
       `${origin}/api/aiops/sessions`,
-      { headers: { Authorization: 'Bearer gateway-secret', 'X-SCMMS-User': 'test-operator' } },
+      { headers: { Authorization: 'Bearer gateway-secret', 'user': 'test-operator' } },
     );
     expect(accepted.status).toBe(200);
   },
 );
 it(
-  'requires a sealed user body for external chat',
+  'requires a plaintext platform user for external chat',
   async () => {
     const { origin } = await fixture(
       true,
@@ -537,12 +559,12 @@ it(
     expect(own.data).toHaveLength(1);
     const other = await (await fetch(
       `${origin}/api/aiops/sessions`,
-      { headers: { Authorization: 'Bearer gateway-secret', 'X-SCMMS-User': 'user-two' } },
+      { headers: { Authorization: 'Bearer gateway-secret', 'user': 'user-two' } },
     )).json() as { data: unknown[] };
     expect(other.data).toEqual([]);
     const detail = await (await fetch(
       `${origin}/api/aiops/session?id=private-one`,
-      { headers: { Authorization: 'Bearer gateway-secret', 'X-SCMMS-User': 'user-two' } },
+      { headers: { Authorization: 'Bearer gateway-secret', 'user': 'user-two' } },
     )).json() as { data: unknown };
     expect(detail.data).toBeNull();
   },
@@ -743,13 +765,19 @@ it(
         args: { request: { sessionId: 'persisted-native' } },
       },
     );
+    const withoutUser = await fetch(`${origin}/api/aiops/cancel`, {
+      method: 'POST',
+      headers: { Authorization: 'Bearer gateway-secret', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionId: 'persisted-native' }),
+    });
+    expect(withoutUser.status).toBe(200);
     const foreign = await fetch(
       `${origin}/api/aiops/cancel`,
       {
         method: 'POST',
         headers: {
           Authorization: 'Bearer gateway-secret',
-          'X-SCMMS-User': 'user-two',
+          'user': 'user-two',
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({ sessionId: 'persisted-native' }),
@@ -757,7 +785,7 @@ it(
     );
     expect(foreign.status).toBe(403);
     expect(await foreign.json()).toMatchObject({ status: -1 });
-    expect(gatewayInvoke).toHaveBeenCalledTimes(1);
+    expect(gatewayInvoke).toHaveBeenCalledTimes(2);
   },
 );
 it(
@@ -827,7 +855,7 @@ it(
         method: 'POST',
         headers: {
           Authorization: 'Bearer gateway-secret',
-          'X-SCMMS-User': 'user-one',
+          'user': 'user-one',
           'Content-Type': 'application/json',
         },
         body: '{}',
@@ -878,7 +906,7 @@ it(
       result?: { ok?: boolean; value?: { name?: string } }
     };
     expect(identity.result?.ok).toBe(true);
-    expect(identity.result?.value?.name).toBe('operator');
+    expect(identity.result?.value?.name).toBe('user-one');
     expect(
       (await fetch(
         `http://127.0.0.1:${web.port}/platform-auth/identity`,
@@ -922,7 +950,7 @@ it(
         method: 'POST',
         headers: {
           Authorization: 'Bearer gateway-secret',
-          'X-SCMMS-User': 'user-one',
+          'user': 'user-one',
           'Content-Type': 'application/json',
         },
         body: '{}',
@@ -988,7 +1016,7 @@ it(
     );
     const headers = (subject: string) => ({
       Authorization: 'Bearer gateway-secret',
-      'X-SCMMS-User': subject,
+      'user': subject,
       'Content-Type': 'application/json',
     });
     await fetch(`${origin}/api/aiops/sessions`, { headers: headers('user-one') });
@@ -1037,7 +1065,7 @@ it(
           method: 'POST',
           headers: {
             Authorization: 'Bearer gateway-secret',
-            'X-SCMMS-User': subject,
+            'user': subject,
             'Content-Type': 'application/json',
           },
           body: '{}',
@@ -1100,7 +1128,7 @@ it(
   async () => {
     const { origin } = await fixture();
     const response = await fetch(`${origin}/api/aiops/sessions`, {
-      headers: { Authorization: 'Bearer gateway-secret', 'X-SCMMS-User': 'forged-subject' },
+      headers: { Authorization: 'Bearer gateway-secret', 'user': 'forged-subject' },
     });
     expect(response.status).toBe(400);
   },
@@ -1130,7 +1158,7 @@ it('approves a native request and reads its matching tool result', async () => {
   expect(executionBody.data).toHaveLength(1);
   expect(executionBody.data[0]).toMatchObject({ isError: false });
   const other = await fetch(`${origin}/api/aiops/approvals/call-done`, {
-    headers: { Authorization: 'Bearer gateway-secret', 'X-SCMMS-User': 'user-two' },
+    headers: { Authorization: 'Bearer gateway-secret', 'user': 'user-two' },
   });
   expect(other.status).toBe(404);
 });
@@ -1160,7 +1188,7 @@ it('answers existing platform permission cards through the same native approval'
   const foreign = await fetch(`${origin}/api/aiops/permission`, {
     method: 'POST',
     headers: {
-      Authorization: 'Bearer gateway-secret', 'X-SCMMS-User': 'user-two', 'Content-Type': 'application/json',
+      Authorization: 'Bearer gateway-secret', 'user': 'user-two', 'Content-Type': 'application/json',
     },
     body: JSON.stringify({ requestId: 'call-allow', allow: true }),
   });
@@ -1202,7 +1230,7 @@ it('deduplicates rotated subjects belonging to the same native approval owner', 
   );
   await userFetch(`${origin}/api/aiops/approvals`);
   const rotated = await fetch(`${origin}/api/aiops/approvals`, {
-    headers: { Authorization: 'Bearer gateway-secret', 'X-SCMMS-User': 'user-one' },
+    headers: { Authorization: 'Bearer gateway-secret', 'user': 'user-one' },
   });
   expect(rotated.status).toBe(200);
   const response = await fetch(`${origin}/api/aiops/permission`, {

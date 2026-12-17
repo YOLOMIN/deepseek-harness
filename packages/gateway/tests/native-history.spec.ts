@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import type { SessionWireEvent } from '@deepseek-ai/dsh-api-session-controller/types';
-import { projectNativeHistory } from '../src/session-adapter/history-projection.ts';
+import { projectNativeEvents, projectNativeHistory } from '../src/session-adapter/history-projection.ts';
 it(
   'projects RPC input once and computes duration only for completed work',
   () => {
@@ -37,6 +37,7 @@ it(
     add('turn/end', 500, { turn: 1, reason: { kind: 'completed' } });
     const result = projectNativeHistory('s1', 50, events, 600);
     expect(result.messages.map(message => message.text)).toEqual(['diagnose node', 'answer']);
+    expect(projectNativeEvents(events)).toEqual([{ event: 'final', data: { text: 'answer' } }]);
     const replay = projectNativeHistory('s1', 50, events, 600);
     expect(replay).toEqual(result);
     expect(result).toMatchObject(

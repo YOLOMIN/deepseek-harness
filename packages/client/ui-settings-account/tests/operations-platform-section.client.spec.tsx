@@ -49,9 +49,8 @@ function mount(
 it('adds a platform, selects it as default, and saves the complete list', async () => {
   const { savePlatforms } = mount(DEFAULT_OPERATIONS_PLATFORMS)
   fireEvent.click(screen.getByRole('button', { name: en.operationsAdd }))
-  const inputs = screen.getAllByRole('textbox')
-  fireEvent.change(inputs[4]!, { target: { value: 'Second Platform' } })
-  fireEvent.change(inputs[5]!, { target: { value: 'https://second.example/login' } })
+  fireEvent.change(screen.getAllByLabelText(en.operationsName)[1]!, { target: { value: 'Second Platform' } })
+  fireEvent.change(screen.getAllByLabelText(en.operationsLoginUrl)[1]!, { target: { value: 'https://second.example/login' } })
   fireEvent.click(screen.getAllByRole('radio', { name: en.operationsDefault })[1]!)
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: en.operationsSave })) })
   expect(savePlatforms).toHaveBeenCalledOnce()
@@ -92,4 +91,19 @@ it('checks health without a token and reports an upstream failure', async () => 
   const init = fetchMock.mock.calls[0]?.[1] as RequestInit | undefined
   expect(JSON.parse(String(init?.body))).not.toHaveProperty('token')
   expect(screen.getByRole('status').textContent).toBe(en.operationsCheckFailed)
+})
+
+it('saves platform-specific inbound routing, workspace, accounts and agent presets', async () => {
+  const { savePlatforms } = mount(DEFAULT_OPERATIONS_PLATFORMS)
+  fireEvent.change(screen.getByLabelText(en.operationsInboundToken), { target: { value: 'scmms-inbound' } })
+  fireEvent.change(screen.getByLabelText(en.operationsWorkspace), { target: { value: 'SCMMS Operations' } })
+  fireEvent.change(screen.getByLabelText(en.operationsAccounts), { target: { value: 'sysadm, agentadm' } })
+  fireEvent.change(screen.getByLabelText(en.operationsAgentPresets), { target: { value: 'ops-agent, forecast-agent' } })
+  fireEvent.change(screen.getByLabelText(en.operationsManagementUser), { target: { value: 'agentadm' } })
+  fireEvent.click(screen.getByLabelText(en.operationsEnabled))
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: en.operationsSave })) })
+  expect(savePlatforms.mock.calls[0]?.[0].operationsPlatforms[0]).toMatchObject({
+    inboundToken: 'scmms-inbound', workspaceName: 'SCMMS Operations',
+    accounts: ['sysadm', 'agentadm'], agentPresets: ['ops-agent', 'forecast-agent'], managementUser: 'agentadm', enabled: false,
+  })
 })

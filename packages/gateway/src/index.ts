@@ -1,10 +1,11 @@
 import { bindNativeDelegation, installNativePersona, NativeSessionOwnership, installNativeSessionExecution } from '@deepseek-ai/dsh-aiops-agent-controller/diagnosis';
 import type {} from '@deepseek-ai/dsh-aiops-agent-controller';
 import { BrowserIntegration } from './browser-auth/platform-browser-session.ts';
-import { readNativeEvents, readNativeHistory } from './session-adapter/history-projection.ts';
+import { projectNativeEvents, projectNativeHistory, readNativeEvents, readNativeHistory } from './session-adapter/history-projection.ts';
 import { projectApprovalEvents, type ApprovalProjection } from './approval-integration/event-projection.ts';
 import { runNativeChat } from './session-adapter/chat-handler.ts';
-import { configuredPlatform, PlatformWorkspaceLifecycle } from './platform-workspace.ts';
+import { PlatformWorkspaceLifecycle } from './platform-workspace.ts';
+import { PlatformConnectionRegistry, type PlatformConnection } from './platform-registry.ts';
 import { ToolCallId } from '@deepseek-ai/dsh-llm/brand';
 import type {} from '@deepseek-ai/dsh-user-approval';
 import type {} from '@deepseek-ai/dsh-api-gateway';
@@ -24,21 +25,14 @@ import z from '@deepseek-ai/schemastery';
 import type {} from '@deepseek-ai/dsh-aiops-mcp-controller';
 import { readLegacyHistory } from './legacy-history.ts';
 import type { SseEvent } from './session-adapter/sse-event.ts';
-import { authorizeGatewayRequest, externalUserFromBody } from './gateway-auth.ts';
-import { createLocalSolutionDelegation, ExternalUserIds, hasValidSubjectKey, resolveExternalIdentity } from './external-identity.ts';
+import { externalUserFromBody } from './gateway-auth.ts';
+import { createLocalSolutionDelegation, ExternalUserIds, resolveExternalIdentity } from './external-identity.ts';
 import { UserSessionLifecycle } from './user-session-lifecycle.ts';
 
 /** Deployment choices for the platform integration routes. */
 export interface Config {
   workspaceName: string
-  identityPath: string
-  /** Subject validation strategy: platform identity endpoint or platform MCP probe. */
-  identityMode: 'endpoint' | 'mcp'
-  /** Platform MCP endpoint path used to validate subjects in mcp mode. */
-  platformMcpPath: string
-  /** Platform subject sealing key (64 hexadecimal characters), required in mcp mode. */
-  userSubjectKey: string
-  /** Platform login names granted DSH console management in mcp mode. */
+  /** Platform login names granted DSH console management. */
   consoleAdminUsers: string[]
   /** Explicit DSH-local username to platform login mapping for approved execution. */
   localPlatformUsers: Record<string, string>
@@ -55,6 +49,8 @@ export interface Config {
   sandboxMode: 'read-only' | 'workspace-write' | 'danger-full-access'
   /** Bearer token for the platform MCP API. */
   platformBearerToken: string
+  /** Dedicated account used for MCP management discovery. */
+  managementUser: string
   /** Upstream request deadline in milliseconds. */
   requestTimeoutMs: number
   /** Static Bearer tokens accepted from every integrated platform caller. */
@@ -68,10 +64,6 @@ export interface Config {
 export const Config = z.object(
   {
     workspaceName: z.string().min(1).default('平台运维'),
-    identityPath: z.string().min(1).default('/api/aiops/identity'),
-    identityMode: z.union(['endpoint', 'mcp']).default('endpoint'),
-    platformMcpPath: z.string().min(1).default('/mcp'),
-    userSubjectKey: z.string().default(''),
     consoleAdminUsers: z.array(z.string().min(1)).default([]),
     localPlatformUsers: z.dict(String).default({}),
     browserTarget: z.string().default(''),
@@ -84,6 +76,7 @@ export const Config = z.object(
         'workspace-write',
       ),
     platformBearerToken: z.string().default(''),
+    managementUser: z.string().min(1).default('agentadm'),
     requestTimeoutMs: z.number().min(1).max(120_000).default(3_000),
     gatewayUserIdleTimeoutMs: z.number() .min(60_000) .max(7 * 24 * 60 * 60_000)
       .default(
@@ -123,7 +116,7 @@ export const inject = [
 function cors(res: ServerResponse): void {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'POST, GET, DELETE, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, user, X-SCMMS-User');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, user');
   res.setHeader('Access-Control-Allow-Private-Network', 'true');
 }
 
@@ -161,23 +154,35 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   if (mcpController === undefined) {
     throw new Error('MCP management controller is required');
   }
-  await mcpController.restoreConnections();
+  mcpController.setManagementUser(config.managementUser);
+  mcpController.setManagementEndpoint(config.platformOrigin, config.platformBearerToken);
 
   function allowsManagedTool(name: string): boolean {
     return ctx.aiopsMcpController.allowsTool(name);
   }
+
+  const platformRegistry = new PlatformConnectionRegistry({
+    id: 'scmms',
+    name: config.workspaceName,
+    origin: config.platformOrigin,
+    mcpToken: config.platformBearerToken,
+    inboundTokens: config.gatewayAuthTokens,
+    workspaceName: config.workspaceName,
+    accounts: [],
+    agentPresets: [],
+    managementUser: config.managementUser,
+  });
 
   interface UserPool {
     uid: number
     username: string
     token: string
     externalUser: string
+    connection: PlatformConnection
+    key: string
     peer?: PeerScope
   }
   const externalUsers = new Map<string, UserPool>();
-  if (config.identityMode === 'mcp' && !hasValidSubjectKey(config.userSubjectKey)) {
-    throw new Error('identityMode=mcp 需要配置 64 位十六进制 userSubjectKey（平台 mcp_user_subject_key）');
-  }
   const externalUserIds = await ExternalUserIds.open(
     join(dirname(resolve(config.historyPath)), 'external-user-ids.json'),
   );
@@ -196,6 +201,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     },
   );
   const requestUser = new AsyncLocalStorage<UserPool & { readonly peer: PeerScope }>();
+  const activePlatform = new AsyncLocalStorage<PlatformConnection>();
   const localSolutionUser = new AsyncLocalStorage<string>();
   ctx.on('api-session/creating', ({ invocation }, next) => {
     const principal = invocation.peer.principal;
@@ -219,61 +225,36 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   }
 
   async function identity(
+    connection: PlatformConnection,
     subject: string,
   ): Promise<{ uid: number; username: string; role: number; manageConsole: boolean }> {
-    if (config.identityMode === 'mcp') {
-      return resolveExternalIdentity(config, subject, externalUserIds);
-    }
-    if (config.identityPath === '') {
-      throw new Error('Platform identity endpoint is not configured');
-    }
-    const response = await fetch(
-      `${config.platformOrigin}${config.identityPath}`,
-      {
-        headers: {
-          Authorization: `Bearer ${config.platformBearerToken}`,
-          'X-SCMMS-User': subject,
-        },
-        signal: AbortSignal.timeout(config.requestTimeoutMs),
-      },
-    );
-    const reply = await response.json() as {
-      status?: number
-      data?: { uid?: number; username?: string; role?: number; manageConsole?: boolean }
-    };
-    const data = reply.data;
-    if (!response.ok
-      || reply.status !== 0
-      || data === undefined
-      || typeof data.uid !== 'number'
-      || !Number.isSafeInteger(data.uid)
-      || data.uid <= 0
-      || typeof data.username !== 'string'
-      || typeof data.role !== 'number') {
-      throw new Error('Platform identity rejected');
-    }
+    const verified = await resolveExternalIdentity(connection, subject, externalUserIds);
     return {
-      uid: data.uid,
-      username: data.username,
-      role: data.role,
-      manageConsole: data.manageConsole === true,
+      ...verified,
+      manageConsole: config.consoleAdminUsers.includes(subject)
+        || config.consoleAdminUsers.includes(`${connection.id}:${subject}`),
     };
   }
 
-  async function authorizeExternalUser(subject: string): Promise<UserPool> {
+  async function authorizeExternalUser(
+    connection: PlatformConnection,
+    subject: string,
+  ): Promise<UserPool> {
+    const key = `${connection.id}:${subject}`;
     let verified: Awaited<ReturnType<typeof identity>>;
     try {
-      verified = await identity(subject);
+      verified = await identity(connection, subject);
     } catch (error) {
-      const previous = externalUsers.get(subject);
-      externalUsers.delete(subject);
+      const previous = externalUsers.get(key);
+      externalUsers.delete(key);
       ctx.remoteAccess.invalidate();
       await previous?.peer?.dispose();
       throw error;
     }
-    await ensurePlatformWorkspace();
-    const existing = externalUsers.get(subject);
+    await ensurePlatformWorkspace(connection);
+    const existing = externalUsers.get(key);
     if (existing !== undefined) {
+      existing.connection = connection;
       return existing;
     }
     const uid = verified.uid;
@@ -281,9 +262,15 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       { principal: { kind: 'platform-user', uid }, interactions: 'none' },
     );
     const user: UserPool = {
-      uid, username: verified.username, token: subject, externalUser: subject, peer,
+      uid,
+      username: verified.username,
+      token: subject,
+      externalUser: subject,
+      peer,
+      connection,
+      key,
     };
-    externalUsers.set(subject, user);
+    externalUsers.set(key, user);
     ctx.remoteAccess.invalidate();
     return user;
   }
@@ -330,22 +317,38 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       );
     },
   );
-  let workspace: Workspace | undefined;
-  const platformWorkspace = new PlatformWorkspaceLifecycle(preparePlatformWorkspace);
+  const workspaces = new Map<string, Workspace>();
+  const platformWorkspaces = new Map<string, PlatformWorkspaceLifecycle>();
 
-  async function preparePlatformWorkspace(): Promise<Workspace> {
-    const platform = configuredPlatform(ctx, config.platformOrigin);
-    const title = platform?.name ?? config.workspaceName;
-    const registered = await ctx.workspaceRegistry.create(resolve(config.sessionCwd), title);
-    if (registered.title !== title) {
-      await registered.setTitle(title);
+  async function preparePlatformWorkspace(connection: PlatformConnection): Promise<Workspace> {
+    const registered = await ctx.workspaceRegistry.create(
+      resolve(config.sessionCwd),
+      connection.workspaceName,
+    );
+    if (registered.title !== connection.workspaceName) {
+      await registered.setTitle(connection.workspaceName);
     }
-    workspace = registered;
+    workspaces.set(connection.id, registered);
     return registered;
   }
 
-  async function ensurePlatformWorkspace(): Promise<Workspace> {
-    return platformWorkspace.ensure();
+  async function ensurePlatformWorkspace(connection: PlatformConnection): Promise<Workspace> {
+    let lifecycle = platformWorkspaces.get(connection.id);
+    if (lifecycle === undefined) {
+      lifecycle = new PlatformWorkspaceLifecycle(() => preparePlatformWorkspace(connection));
+      platformWorkspaces.set(connection.id, lifecycle);
+    }
+    return lifecycle.ensure();
+  }
+
+  function workspaceForUid(uid: number): Workspace | undefined {
+    const user = [...externalUsers.values()].find(candidate => candidate.uid === uid);
+    return user === undefined ? undefined : workspaces.get(user.connection.id);
+  }
+
+  function connectionForUid(uid: number): PlatformConnection {
+    return [...externalUsers.values()].find(candidate => candidate.uid === uid)?.connection
+      ?? platformRegistry.default;
   }
 
   async function syncPlatformIntegration(): Promise<void> {
@@ -356,17 +359,12 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     const defaultId: unknown = Reflect.get(value, 'defaultPlatformId');
     if (typeof encoded !== 'string') {return;}
     const parsed: unknown = JSON.parse(encoded);
-    if (!Array.isArray(parsed)) {throw new Error('Platform integration list must be an array');}
-    const selected = parsed.find(item => typeof item === 'object' && item !== null
-      && Reflect.get(item, 'id') === defaultId) ?? parsed[0];
-    if (typeof selected !== 'object' || selected === null) {return;}
-    const loginUrl: unknown = Reflect.get(selected, 'loginUrl');
-    const token: unknown = Reflect.get(selected, 'authToken');
-    if (typeof loginUrl !== 'string' || typeof token !== 'string') {return;}
-    config.platformOrigin = new URL(loginUrl).origin;
-    config.platformBearerToken = token;
-    if (token.trim() === '') {return;}
-    await ensurePlatformWorkspace();
+    platformRegistry.configure(parsed, typeof defaultId === 'string' ? defaultId : undefined);
+    config.platformOrigin = platformRegistry.default.origin;
+    config.platformBearerToken = platformRegistry.default.mcpToken;
+    config.managementUser = platformRegistry.default.managementUser;
+    ctx.aiopsMcpController.setManagementUser(config.managementUser);
+    ctx.aiopsMcpController.setManagementEndpoint(config.platformOrigin, config.platformBearerToken);
     ctx.remoteAccess.invalidate();
   }
 
@@ -379,6 +377,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   await syncPlatformIntegration().catch((error: unknown) => {
     ctx.logger.error(`Initial platform integration synchronization failed: ${String(error)}`);
   });
+  await mcpController.restoreConnections();
   const browser = config.browserTarget === '' ? undefined : new BrowserIntegration(
     ctx,
     {
@@ -412,9 +411,9 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         return platforms;
       },
       lifetimeMs: config.gatewayUserIdleTimeoutMs,
-      identity,
+      identity: subject => identity(platformRegistry.default, subject),
       authorize: async function authorize(subject) {
-        const user = await authorizeExternalUser(subject);
+        const user = await authorizeExternalUser(platformRegistry.default, subject);
         return { uid: user.uid, subject };
       },
       owned: uid => nativeOwners.sessions(uid),
@@ -423,7 +422,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
           || !nativeOwners.owns(SessionId(payload.sessionId), peer.principal.uid)) {
           throw new Error('Diagnosis access denied');
         }
-        await authorizeExternalUser(subject);
+        await authorizeExternalUser(connectionForUid(peer.principal.uid), subject);
         const { events } = await readNativeEvents(ctx, peer, SessionId(payload.sessionId));
         const rows = projectApprovalEvents(payload.sessionId, events);
         if (payload.action === 'list') {return rows;}
@@ -456,6 +455,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
           return [];
         }
         const browserBindings = browser?.bindings(principal.uid) ?? [];
+        const workspace = workspaceForUid(principal.uid);
         if (workspace === undefined) {
           return browserBindings;
         }
@@ -557,11 +557,19 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       allowLocal: async owner => await localUsernameForOwner(owner) !== undefined,
 
       async allowPreset(presetId) {
+        const connection = activePlatform.getStore()
+          ?? requestUser.getStore()?.connection ?? platformRegistry.default;
+        if (connection.agentPresets.length > 0 && !connection.agentPresets.includes(presetId)) {
+          return false;
+        }
         const controller = ctx.get('aiopsAgentController');
         return controller !== undefined
           && (await controller.managedPresetIds()).includes(presetId);
       },
       get workspaceId() {
+        const connection = activePlatform.getStore()
+          ?? requestUser.getStore()?.connection ?? platformRegistry.default;
+        const workspace = workspaces.get(connection.id);
         if (workspace === undefined) {
           throw new Error('Platform workspace requires an authenticated platform interaction');
         }
@@ -578,25 +586,31 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
           throw new Error('Gateway user is not admitted');
         }
         peer.signal.throwIfAborted();
-        const user = await authorizeExternalUser(subject);
+        const connection = requestingUser?.connection ?? connectionForUid(peer.principal.uid);
+        const user = await authorizeExternalUser(connection, subject);
         if (user.uid !== peer.principal.uid) {
           throw new Error('Gateway user identity changed');
         }
-        const release = lifecycle.acquire(subject);
+        const release = lifecycle.acquire(user.key);
         try {
-          return await operation({
+          return await activePlatform.run(connection, () => operation({
             uid: user.uid, username: user.username, token: subject, signal: peer.signal,
-          });
+          }));
         } finally {
           release();
         }
       },
-      mount: (agentCtx, delegation) => mcpController.mountForAgent(
-        agentCtx,
-        delegation.token,
-        config.platformOrigin,
-        delegation.signal,
-      ),
+      mount: (agentCtx, delegation) => {
+        const connection = activePlatform.getStore()
+          ?? requestUser.getStore()?.connection ?? platformRegistry.default;
+        return mcpController.mountForAgent(
+          agentCtx,
+          delegation.token,
+          connection.origin,
+          delegation.signal,
+          connection.mcpToken,
+        );
+      },
     },
   );
   ctx.on('api-session/configuring', async (agentCtx, agent) => {
@@ -633,8 +647,9 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       (sessionCtx, currentDelegation) => mcpController.mountForAgent(
         sessionCtx,
         currentDelegation.token,
-        config.platformOrigin,
+        platformRegistry.default.origin,
         currentDelegation.signal,
+        platformRegistry.default.mcpToken,
       ),
       allowsManagedTool,
     );
@@ -693,7 +708,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         ctx,
         {
           peer: current().peer,
-          workspaceId: (await ensurePlatformWorkspace()).id,
+          workspaceId: (await ensurePlatformWorkspace(current().connection)).id,
           owners: nativeOwners,
           message,
           ...(sessionId === undefined ? {} : { sessionId: SessionId(sessionId) }),
@@ -789,13 +804,22 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         json(res, 405, { status: -1, msg: 'Method Not Allowed' });
         return;
       }
+      const native = await readNativeEvents(ctx, current().peer, SessionId(sessionId));
+      const history = projectNativeHistory(sessionId, native.createdAt, native.events, Date.now());
+      const includeEvents = url.searchParams.get('includeEvents') === '1';
       json(
         res,
         200,
         {
           status: 0,
           msg: '',
-          data: await readNativeHistory(ctx, current().peer, SessionId(sessionId)),
+          data: {
+            ...history,
+            live: history.active,
+            resumable: !history.active,
+            eventCount: native.events.length,
+            ...(includeEvents ? { events: projectNativeEvents(native.events) } : {}),
+          },
         },
       );
       return;
@@ -835,14 +859,18 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     return approvalRowsFor(current());
   }
 
-  async function permissionUser(payload: Record<string, unknown>): Promise<UserPool | undefined> {
+  async function permissionUser(
+    payload: Record<string, unknown>,
+    connection: PlatformConnection,
+  ): Promise<UserPool | undefined> {
     const requestId = typeof payload.requestId === 'string' ? payload.requestId : '';
     if (requestId === '') {
       return undefined;
     }
     const candidates = new Map<number, UserPool & { readonly peer: PeerScope }>();
     for (const candidate of externalUsers.values()) {
-      if (candidate.peer === undefined || candidate.peer.signal.aborted) {
+      if (candidate.connection.id !== connection.id
+        || candidate.peer === undefined || candidate.peer.signal.aborted) {
         continue;
       }
       const admitted = { ...candidate, peer: candidate.peer };
@@ -856,7 +884,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     if (owners.length !== 1 || owner === undefined) {
       return undefined;
     }
-    return authorizeExternalUser(owner.externalUser);
+    return authorizeExternalUser(connection, owner.externalUser);
   }
 
   function settleApproval(
@@ -1007,13 +1035,8 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
                 await route.handler(req, res);
                 return;
               }
-              const authorization = authorizeGatewayRequest(
-                typeof req.headers.authorization === 'string'
-                  ? { authorization: req.headers.authorization }
-                  : {},
-                config.gatewayAuthTokens,
-              );
-              if (!authorization.ok) {
+              const connection = platformRegistry.forAuthorization(req.headers.authorization);
+              if (connection === undefined) {
                 res.setHeader('WWW-Authenticate', 'Bearer');
                 json(res, 401, { status: -1, msg: 'unauthorized' });
                 return;
@@ -1027,10 +1050,27 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
                     subject = externalUserFromBody(payload);
                   }
                 } else {
-                  subject = externalUserFromBody({ user: payload?.user ?? req.headers.user ?? req.headers['x-scmms-user'] });
+                  subject = externalUserFromBody({ user: payload?.user ?? req.headers.user });
+                }
+                if (route.path === '/api/aiops/session' && req.method === 'GET' && subject === undefined) {
+                  const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+                  const sessionId = url.searchParams.get('sessionId') ?? url.searchParams.get('id') ?? '';
+                  subject = sessionId === '' ? undefined
+                    : externalUserIds.loginFor(
+                      connection.id,
+                      nativeOwners.owner(SessionId(sessionId)),
+                    );
+                }
+                if (route.path === '/api/aiops/cancel' && subject === undefined) {
+                  const sessionId = typeof payload?.sessionId === 'string' ? payload.sessionId : '';
+                  subject = sessionId === '' ? undefined
+                    : externalUserIds.loginFor(
+                      connection.id,
+                      nativeOwners.owner(SessionId(sessionId)),
+                    );
                 }
                 if (route.path === '/api/aiops/permission' && subject === undefined) {
-                  const legacyUser = await permissionUser(payload ?? {});
+                  const legacyUser = await permissionUser(payload ?? {}, connection);
                   if (legacyUser === undefined) {
                     json(res, 400, { status: -1, msg: '缺少或非法 user' });
                     return;
@@ -1041,10 +1081,11 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
                     json(res, 400, { status: -1, msg: '缺少或非法 user' });
                     return;
                   }
-                  user = await authorizeExternalUser(subject);
+                  user = await authorizeExternalUser(connection, subject);
                 }
               } catch (error) {
                 const detail = error instanceof Error ? error.message : String(error);
+                ctx.logger.warn(`Gateway admission failed: ${req.method ?? ''} ${route.path}: ${detail}`);
                 json(res, 400, { status: -1, msg: `缺少或非法 user: ${detail}` });
                 return;
               }
@@ -1052,7 +1093,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
                 json(res, 401, { status: -1, msg: 'Gateway user is not admitted' });
                 return;
               }
-              const release = lifecycle.acquire(user.externalUser);
+              const release = lifecycle.acquire(user.key);
               try {
                 await requestUser.run(
                   { ...user, peer: user.peer },

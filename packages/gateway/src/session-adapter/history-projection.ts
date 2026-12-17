@@ -2,7 +2,9 @@ import type { Context } from '@deepseek-ai/cordis';
 import type {} from '@deepseek-ai/dsh-api-gateway';
 import type { SessionFollowFrame, SessionPage, SessionWireEvent } from '@deepseek-ai/dsh-api-session-controller/types';
 import type { PeerScope } from '@deepseek-ai/dsh-typert-protocol';
-import type { SessionId } from '@deepseek-ai/dsh-session';
+import type { SessionEvent, SessionId } from '@deepseek-ai/dsh-session';
+import { NativeTurnStream } from './sse-event-projector.ts';
+import type { SseEvent } from './sse-event.ts';
 
 interface HistoryMessage {
   who: 'user' | 'agent'
@@ -172,6 +174,22 @@ export function projectNativeHistory(
     question: latestUser?.text ?? title,
     conclusion: last?.answer?.text ?? '',
   };
+}
+
+/** Project only user-visible turn results and tool status; internal context and arguments stay private. */
+export function projectNativeEvents(events: readonly SessionWireEvent[]): SseEvent[] {
+  const turns = new Map<number, NativeTurnStream>();
+  const frames: SseEvent[] = [];
+  for (const event of events) {
+    const data = record(event.data);
+    if (event.type === 'turn/start' && typeof data.turn === 'number') {
+      turns.set(data.turn, new NativeTurnStream(data.turn));
+    }
+    if (typeof data.turn !== 'number') {continue;}
+    const turn = turns.get(data.turn);
+    if (turn !== undefined) {frames.push(...turn.event(event as SessionEvent));}
+  }
+  return frames;
 }
 
 /** Read raw Session events through the caller's non-activating authorized history API. */

@@ -37,7 +37,7 @@ async function mcpServer(): Promise<{ origin: string; initializations: () => num
         res.writeHead(202).end()
         return
       }
-      if (rpc.method === 'initialize' && req.headers['x-scmms-user'] === 'rejected-subject') {
+      if (rpc.method === 'initialize' && req.headers.user === 'rejected-subject') {
         res.writeHead(401).end(JSON.stringify({ jsonrpc: '2.0', id: rpc.id, error: { message: 'unauthorized' } }))
         return
       }

@@ -135,6 +135,7 @@ declare module '@deepseek-ai/cordis' {
  */
 interface DelegatedMountRecord {
   readonly connection: Connection
+  readonly authToken: string
   readonly ready: Promise<void>
   fiber?: Fiber
 }
@@ -147,27 +148,47 @@ export class AiopsMcpController extends TypertRemoteService {
   private readonly config: Config
   private readonly connections = new Map<string, Connection>()
   private revision = 0
+  private managementUser = ''
+  private managementOrigin = ''
+  private managementToken = ''
   private persistence: Promise<void> = Promise.resolve()
+
+  setManagementUser(username: string): void {
+    this.managementUser = username.trim()
+  }
+
+  setManagementEndpoint(origin: string, token: string): void {
+    this.managementOrigin = new URL(origin).origin
+    this.managementToken = token
+  }
 
   private readonly delegatedMounts = new Map<string, Set<Fiber>>()
   private readonly mountRecords = new WeakMap<Context, Map<string, DelegatedMountRecord>>()
 
   /** Mount management-enabled servers in the requesting Agent, never the shared Host.
    * @param agentCtx - unpublished Agent scope.
-   * @param subject - verified user credential.
-   * @param platformOrigin - trusted origin allowed to receive the user credential.
+   * @param subject - verified plaintext platform account.
+   * @param platformOrigin - trusted origin allowed to receive the account.
    * @param signal - revocable login lifetime.
+   * @param platformToken - current platform credential, used independently of other platforms.
    */
-  async mountForAgent(agentCtx: Context, subject: string, platformOrigin: string, signal: AbortSignal): Promise<void> {
+  async mountForAgent(
+    agentCtx: Context,
+    subject: string,
+    platformOrigin: string,
+    signal: AbortSignal,
+    platformToken?: string,
+  ): Promise<void> {
     const settings = await this.effectiveSettings()
     if (!settings.autoInvoke) return
     for (const [name, connection] of this.connections) {
       signal.throwIfAborted()
-      const headers: Record<string, string> = connection.token === '' ? {} : { Authorization: `Bearer ${connection.token}` }
       const trusted = new URL(connection.url).origin === new URL(platformOrigin).origin
-      if (trusted) headers['X-SCMMS-User'] = subject
+      const authToken = trusted && platformToken !== undefined ? platformToken : connection.token
+      const headers: Record<string, string> = authToken === '' ? {} : { Authorization: `Bearer ${authToken}` }
+      if (trusted) headers.user = subject
       try {
-        await this.mountConnection(agentCtx, name, connection, headers, trusted ? subject : undefined, signal)
+        await this.mountConnection(agentCtx, name, connection, headers, trusted ? subject : undefined, signal, authToken)
       } catch (error) {
         if (!(error instanceof McpHandshakeError) || error.status !== 401) throw error
         connection.pendingUser = true
@@ -182,12 +203,13 @@ export class AiopsMcpController extends TypertRemoteService {
     headers: Record<string, string>,
     subject: string | undefined,
     signal: AbortSignal,
+    authToken: string,
   ): Promise<void> {
     const records = this.mountRecords.get(agentCtx) ?? new Map<string, DelegatedMountRecord>()
     this.mountRecords.set(agentCtx, records)
     const existing = records.get(name)
     if (existing !== undefined) {
-      if (existing.connection === connection) {
+      if (existing.connection === connection && existing.authToken === authToken) {
         await existing.ready
         return
       }
@@ -198,10 +220,10 @@ export class AiopsMcpController extends TypertRemoteService {
 
     const pending = Promise.withResolvers<void>()
     void pending.promise.catch(() => undefined)
-    const record: DelegatedMountRecord = { connection, ready: pending.promise }
+    const record: DelegatedMountRecord = { connection, authToken, ready: pending.promise }
     records.set(name, record)
     try {
-      const tools = await this.handshake(name, connection.url, connection.token, subject)
+      const tools = await this.handshake(name, connection.url, authToken, subject)
       if (this.connections.get(name) !== connection) throw new Error('Managed MCP connection changed during tool discovery')
       const discovered = new Map(connection.tools.map(tool => [tool.name, tool]))
       for (const tool of tools) discovered.set(tool.name, tool)
@@ -689,11 +711,14 @@ export class AiopsMcpController extends TypertRemoteService {
 
   /** MCP streamable-http handshake: initialize, then tools/list; returns the observed tools. */
   private async handshake(name: string, url: string, token: string, subject?: string): Promise<Connection['tools']> {
+    const effectiveSubject = subject ?? (this.managementUser === '' ? undefined : this.managementUser)
+    const managed = subject === undefined && this.managementOrigin !== '' && new URL(url).origin === this.managementOrigin
+    const effectiveToken = managed ? this.managementToken : token
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
       'Accept': 'application/json, text/event-stream',
-      ...(token === '' ? {} : { Authorization: `Bearer ${token}` }),
-      ...(subject === undefined ? {} : { 'X-SCMMS-User': subject }),
+      ...(effectiveToken === '' ? {} : { Authorization: `Bearer ${effectiveToken}` }),
+      ...(effectiveSubject === undefined ? {} : { user: effectiveSubject }),
     }
     const post = async (body: unknown, sessionId?: string): Promise<Response> => {
       try {

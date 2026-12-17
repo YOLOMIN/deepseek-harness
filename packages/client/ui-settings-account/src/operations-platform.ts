@@ -15,6 +15,18 @@ export interface OperationsPlatformConfig {
   healthUrl: string
   /** Bearer token used by DSH to call this platform. */
   authToken?: string
+  /** Platform-specific Bearer token accepted from this platform's Gateway calls. */
+  inboundToken?: string
+  /** Workspace assigned to this platform's agents. */
+  workspaceName?: string
+  /** Platform accounts admitted after MCP validation; empty allows platform-managed accounts. */
+  accounts?: string[]
+  /** Agent preset ids exposed through this platform. */
+  agentPresets?: string[]
+  /** Dedicated account for MCP management discovery without an interactive user. */
+  managementUser?: string
+  /** Whether this platform accepts new requests. */
+  enabled?: boolean
 }
 
 /** Operations platform list and the provider selected for new login and ticket flows. */
@@ -44,6 +56,12 @@ const currentPlatform: OperationsPlatformConfig = {
   ticketLoginUrl: `${platformOrigin}/api/aiops/ticket-login`,
   healthUrl: `${platformOrigin}/api/aiops/health`,
   authToken: '',
+  inboundToken: '',
+  workspaceName: '集中运维管控系统',
+  accounts: ['sysadm', 'secadm', 'agentadm'],
+  agentPresets: ['ops-agent'],
+  managementUser: 'agentadm',
+  enabled: true,
 }
 
 /** Default adapter preserved for existing Platform deployments. */
@@ -75,16 +93,31 @@ function optionalEndpoint(value: unknown, field: string): string {
   return value
 }
 
+function stringList(value: unknown, field: string): string[] {
+  if (value === undefined) return []
+  if (!Array.isArray(value) || value.some(item => typeof item !== 'string' || item.trim() === '')) {
+    throw new Error(`${field} must be a string array`)
+  }
+  return value.map(item => item.trim())
+}
+
 function platformOf(value: unknown): OperationsPlatformConfig {
   const item = recordOf(value)
   if (!item) throw new Error('Operations platform entries must be objects')
+  const name = requiredText(item.name, 'name')
   return {
     id: requiredText(item.id, 'id'),
-    name: requiredText(item.name, 'name'),
+    name,
     loginUrl: optionalEndpoint(requiredText(item.loginUrl, 'loginUrl'), 'loginUrl'),
     ticketLoginUrl: optionalEndpoint(item.ticketLoginUrl, 'ticketLoginUrl'),
     healthUrl: optionalEndpoint(item.healthUrl, 'healthUrl'),
     authToken: typeof item.authToken === 'string' ? item.authToken : '',
+    inboundToken: typeof item.inboundToken === 'string' ? item.inboundToken : '',
+    workspaceName: typeof item.workspaceName === 'string' && item.workspaceName.trim() !== '' ? item.workspaceName.trim() : name,
+    accounts: stringList(item.accounts, 'accounts'),
+    agentPresets: stringList(item.agentPresets, 'agentPresets'),
+    managementUser: typeof item.managementUser === 'string' && item.managementUser.trim() !== '' ? item.managementUser.trim() : 'agentadm',
+    enabled: item.enabled !== false,
   }
 }
 

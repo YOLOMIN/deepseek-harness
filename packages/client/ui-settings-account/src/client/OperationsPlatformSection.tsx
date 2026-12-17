@@ -69,6 +69,7 @@ export function OperationsPlatformSection({ usePlatforms, savePlatforms, t }: Op
     setNotice(undefined)
     setDraft({ defaultPlatformId: value.defaultPlatformId, operationsPlatforms: [...value.operationsPlatforms, {
       id, name: '', loginUrl: '', ticketLoginUrl: '', healthUrl: '',
+      inboundToken: '', workspaceName: '', accounts: [], agentPresets: [], managementUser: 'agentadm', enabled: true,
     }] })
   }
   const save = async () => {
@@ -105,6 +106,31 @@ export function OperationsPlatformSection({ usePlatforms, savePlatforms, t }: Op
         <label className={css.field}>{t('operationsName')}<input value={platform.name} onChange={(e) => { update(platform.id, { name: e.target.value }) }} /></label>
         <label className={css.field}>{t('operationsLoginUrl')}<input value={platform.loginUrl} placeholder="https://adapter.example/api/login" onChange={(e) => { update(platform.id, { loginUrl: e.target.value }) }} /></label>
         <label className={css.field}>{t('operationsAuthToken')}<input type="password" value={platform.authToken ?? ''} placeholder="平台对接 Token" onChange={(e) => { update(platform.id, { authToken: e.target.value }) }} /></label>
+        <label className={css.field}>{t('operationsInboundToken')}
+          <input name="inboundToken" type="password" autoComplete="new-password" value={platform.inboundToken ?? ''}
+            onChange={(e) => { update(platform.id, { inboundToken: e.target.value }) }} />
+        </label>
+        <label className={css.field}>{t('operationsWorkspace')}
+          <input name="workspaceName" value={platform.workspaceName ?? platform.name}
+            onChange={(e) => { update(platform.id, { workspaceName: e.target.value }) }} />
+        </label>
+        <label className={css.field}>{t('operationsAccounts')}
+          <input name="accounts" value={(platform.accounts ?? []).join(',')} spellCheck={false}
+            onChange={(e) => { update(platform.id, { accounts: e.target.value.split(',').map(item => item.trim()).filter(Boolean) }) }} />
+        </label>
+        <label className={css.field}>{t('operationsAgentPresets')}
+          <input name="agentPresets" value={(platform.agentPresets ?? []).join(',')} spellCheck={false}
+            onChange={(e) => { update(platform.id, { agentPresets: e.target.value.split(',').map(item => item.trim()).filter(Boolean) }) }} />
+        </label>
+        <label className={css.field}>{t('operationsManagementUser')}
+          <input name="managementUser" value={platform.managementUser ?? 'agentadm'} autoComplete="off" spellCheck={false}
+            onChange={(e) => { update(platform.id, { managementUser: e.target.value }) }} />
+        </label>
+        <label className={css.field}>
+          <input name="enabled" type="checkbox" checked={platform.enabled !== false}
+            onChange={(e) => { update(platform.id, { enabled: e.target.checked }) }} />
+          {t('operationsEnabled')}
+        </label>
       </div>
       <div className={css.healthRow}>
         <Button variant="outline" disabled={busy || !platform.loginUrl} onClick={() => { void check(platform) }}>
