@@ -100,6 +100,23 @@ it('unmounts management contents after platform identity expires', async () => {
   expect(listAgents).toHaveBeenCalledOnce()
 })
 
+it('keeps RAG recall as an accessible settings row without the retrieval tester', async () => {
+  const { props } = faces()
+  const saveSettings = vi.fn(async () => {})
+  props.rag = {
+    listBases: vi.fn(async () => ({ total: 0, page: 1, pageSize: 6, rows: [] })),
+    getPlatformInfo: vi.fn(async () => ({ label: 'KBMatrix', apiOrigin: 'http://rag.test' })),
+    getSettings: vi.fn(async () => ({ recallEnabled: true })),
+    saveSettings,
+  } as unknown as Props['rag']
+  render(<AiopsConsolePage {...props} useRemoteAccess={action => String(action) === 'aiopsRag/listBases'} />)
+  const toggle = await screen.findByRole('button', { name: /知识召回注入推理链路/ })
+  expect(screen.queryByText('检索测试')).toBeNull()
+  expect(toggle.getAttribute('aria-pressed')).toBe('true')
+  fireEvent.click(toggle)
+  await waitFor(() => expect(saveSettings).toHaveBeenCalledWith({ recallEnabled: false }))
+})
+
 it('keeps MCP invocation guidance inside the explanation tooltip', async () => {
   const { props } = faces()
   props.mcp = {

@@ -28,7 +28,7 @@ import type {
 } from '@deepseek-ai/dsh-aiops-mcp-controller/types'
 import type {
   AiopsRagBase, AiopsRagBasePage, AiopsRagChunkPage, AiopsRagChunkRow, AiopsRagDocumentPage, AiopsRagDocumentRow,
-  AiopsRagModelOption, AiopsRagSearchHit,
+  AiopsRagModelOption,
 } from '@deepseek-ai/dsh-aiops-rag-controller/types'
 import type { AiopsLocaleKey } from './locales.ts'
 import {
@@ -93,16 +93,21 @@ function Btn(props: { primary?: boolean; danger?: boolean; disabled?: boolean; o
 /** 运行时能力开关：非管理功能，以开关形式呈现启用状态。 */
 function Switch({ on, onChange, label }: { on: boolean; onChange: (v: boolean) => void; label: string }) {
   return (
-    <span
+    <button
+      type="button"
+      aria-pressed={on}
       onClick={() => { onChange(!on) }}
-      style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, color: V.text2, cursor: 'pointer', userSelect: 'none' }}
+      style={{
+        display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, color: V.text2,
+        cursor: 'pointer', userSelect: 'none', border: 0, padding: 0, background: 'transparent',
+      }}
     >
       {label}
       <span style={{ width: 32, height: 18, borderRadius: 9, background: on ? V.brand : V.border, position: 'relative', transition: 'background .15s', flexShrink: 0 }}>
         <span style={{ position: 'absolute', top: 2, left: on ? 16 : 2, width: 14, height: 14, borderRadius: 7, background: '#fff', transition: 'left .15s' }} />
       </span>
       <span style={{ fontSize: 12, color: on ? V.success : V.text3 }}>{on ? '已开启' : '已关闭'}</span>
-    </span>
+    </button>
   )
 }
 
@@ -447,7 +452,7 @@ function AgentsTab({ face }: { face: AiopsAgentsFace }) {
   )
 }
 
-/* ---------- RAG 管理（KBMatrix 知识库：清单/创建/删除 + 文档上传/删除 + 分块浏览 + 检索测试） ---------- */
+/* ---------- RAG 管理（KBMatrix 知识库：清单/创建/删除 + 文档上传/删除 + 分块浏览） ---------- */
 const RAG_PAGE_SIZE = 6
 const DOC_PAGE_SIZE = 8
 const CHUNK_PAGE_SIZE = 6
@@ -488,11 +493,6 @@ function RagTab({ face }: { face: AiopsRagFace }) {
   const [chunkPage, setChunkPage] = useState(1)
   const [chunksBusy, setChunksBusy] = useState(false)
   const [chunksError, setChunksError] = useState<string | null>(null)
-  const [searchKbId, setSearchKbId] = useState('')
-  const [searchText, setSearchText] = useState('')
-  const [searching, setSearching] = useState(false)
-  const [hits, setHits] = useState<readonly AiopsRagSearchHit[] | undefined>(undefined)
-  const [searchError, setSearchError] = useState<string | null>(null)
   const [inject, setInject] = useState(true)
   const [injectSaving, setInjectSaving] = useState(false)
   const [platform, setPlatform] = useState<{ label: string; apiOrigin: string } | null>(null)
@@ -674,27 +674,6 @@ function RagTab({ face }: { face: AiopsRagFace }) {
     setActiveDoc(doc)
     setChunks(undefined)
     await loadChunks(doc, 1)
-  }
-
-  const runSearch = async () => {
-    if (searching) return
-    if (searchKbId === '') {
-      setSearchError('请先选择知识库')
-      return
-    }
-    if (searchText.trim() === '') {
-      setSearchError('请输入检索内容')
-      return
-    }
-    setSearching(true)
-    setSearchError(null)
-    try {
-      setHits(await face.searchKb([searchKbId], searchText.trim(), 5))
-    } catch (reason: unknown) {
-      setSearchError(reason instanceof Error ? reason.message : String(reason))
-    } finally {
-      setSearching(false)
-    }
   }
 
   const flipInject = async (value: boolean) => {
@@ -887,52 +866,14 @@ function RagTab({ face }: { face: AiopsRagFace }) {
         />
       </div>
 
-      <div style={card}>
-        <div style={{ display: 'grid', gap: 12 }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-            <Note>语义 / 关键词双路召回、Rerank 融合重排、出处标注；召回知识经去重与冲突消解后自动注入推理上下文，随诊断链路执行，无需人工操作。</Note>
-            <Switch on={inject} onChange={(v) => { void flipInject(v) }} label="知识召回注入推理链路" />
-          </div>
-          <div style={{ borderTop: `1px solid ${V.border}`, paddingTop: 10, display: 'grid', gap: 8 }}>
-            <div style={{ fontSize: 12.5, fontWeight: 600, color: V.text2 }}>检索测试</div>
-            <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-              <select
-                value={searchKbId}
-                onChange={(e) => { setSearchKbId(e.target.value) }}
-                style={{ padding: '5px 8px', borderRadius: 6, border: `1px solid ${V.border}`, fontSize: 12.5, background: 'transparent', color: V.text, minWidth: 160 }}
-              >
-                <option value="" style={optionStyle}>选择知识库</option>
-                {(data?.rows ?? []).map(row => <option key={row.id} value={row.id} style={optionStyle}>{row.name}</option>)}
-              </select>
-              <input
-                value={searchText}
-                onChange={(e) => { setSearchText(e.target.value) }}
-                onKeyDown={(e) => { if (e.key === 'Enter') void runSearch() }}
-                placeholder="输入检索内容，回车发起检索（Top 5）"
-                style={{ padding: '5px 10px', borderRadius: 6, border: `1px solid ${V.border}`, fontSize: 12.5, flex: 1, minWidth: 220, background: 'transparent', color: V.text }}
-              />
-              <Btn primary disabled={searching} onClick={() => { void runSearch() }}>{searching ? '检索中…' : '检索'}</Btn>
-            </div>
-            {searchError !== null && <div style={{ fontSize: 12.5, color: V.error }}>{searchError}</div>}
-            {searching && <div style={{ fontSize: 12.5, color: V.text3 }}>正在检索知识库…</div>}
-            {!searching && hits !== undefined && hits.length === 0 && (
-              <div style={{ fontSize: 12.5, color: V.text3 }}>未命中：调整检索内容或降低相似度阈值后重试。</div>
-            )}
-            {!searching && hits !== undefined && hits.length > 0 && (
-              <div style={{ display: 'grid', gap: 6 }}>
-                {hits.map((hit, index) => (
-                  <div key={index} style={{ border: `1px solid ${V.border}`, borderRadius: 6, padding: '8px 12px' }}>
-                    <div style={{ fontSize: 11.5, color: V.text3, marginBottom: 4 }}>
-                      命中 {index + 1}{hit.score === undefined ? '' : ` · 相似度 ${hit.score.toFixed(3)}`}{hit.documentName === undefined ? '' : ` · 出自 ${hit.documentName}`}
-                    </div>
-                    <div style={{ fontSize: 12.5, color: V.text2, lineHeight: 1.7, whiteSpace: 'pre-wrap', wordBreak: 'break-all' }} className={css.clamp3}>{hit.content}</div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
-      </div>
+      <FuncCard name="知识召回" inline>
+        <Note>语义 / 关键词双路召回、Rerank 融合重排、出处标注；召回知识经去重与冲突消解后自动注入推理上下文，随诊断链路执行，无需人工操作。</Note>
+        <Switch
+          on={inject}
+          onChange={(v) => { void flipInject(v) }}
+          label="知识召回注入推理链路"
+        />
+      </FuncCard>
 
       {activeKb !== null && (
         <div style={{ position: 'fixed', inset: 0, background: 'rgba(15,17,21,.5)', backdropFilter: 'blur(2px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 3000 }}>
