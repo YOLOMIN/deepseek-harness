@@ -23,7 +23,7 @@ function fixture() {
     consoleTimeoutMs: 10000,
   }
   const controller = new AiopsMcpController(ctx, config)
-  return { controller, dir }
+  return { controller, dir, ctx }
 }
 
 /** Stub globalThis.fetch with the given handler; restore in afterEach. */
@@ -213,6 +213,31 @@ describe('AiopsMcpController detail/connect guards', () => {
     expect(authorization).toBe('Bearer current-platform-token')
   })
 
+  it('uses the verified Peer account and its platform token for an explicit connection', async () => {
+    const { controller, ctx } = fixture()
+    const principal = { kind: 'platform-user', uid: 7 } as const
+    vi.spyOn(ctx, 'invocation', 'get').mockReturnValue({ peer: { principal } } as never)
+    controller.setManagementUser('agentadm')
+    controller.setInteractiveIdentityResolver(current => ({
+      subject: current.kind === 'platform-user' && current.uid === 7 ? 'sysadm' : 'rejected',
+      origin: 'http://platform.example.test:9091',
+      token: 'interactive-platform-token',
+    }))
+    let interactiveUser: string | undefined
+    let authorization: string | undefined
+    stubFetch((url, init) => {
+      if (url.includes('/v0/servers')) return { json: { servers: [{ server: SERVER }] } }
+      if (JSON.parse(init?.body ?? '{}').method === 'initialize') {
+        interactiveUser = init?.headers?.user
+        authorization = init?.headers?.Authorization
+      }
+      return { json: { result: {} } }
+    })
+    await controller.connect({ name: SERVER.name })
+    expect(interactiveUser).toBe('sysadm')
+    expect(authorization).toBe('Bearer interactive-platform-token')
+  })
+
   it('serves detail for a known server and rejects unknown ones', async () => {
     const { controller } = fixture()
     stubFetch(() => ({ json: { servers: [{ server: SERVER }] } }))
@@ -337,6 +362,7 @@ describe('managed MCP execution catalog', () => {
     const page = await controller.list({ page: 1, pageSize: 10 })
     expect(page.connectedCount).toBe(0)
     expect(page.rows[0]?.connected).toBe(false)
+    expect(page.rows[0]?.pendingUser).toBe(true)
     expect(controller.allowsTool(`mcp__${SERVER.name}__nodes`)).toBe(false)
   })
 })

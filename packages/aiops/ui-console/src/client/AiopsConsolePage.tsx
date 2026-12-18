@@ -1931,6 +1931,12 @@ function MemoryTab({ face }: { face: AiopsMemoryFace }) {
 /* ---------- MCP 接口管理（Nacos MCP 注册中心清单 + 连接/断开动态挂载，真实分页） ---------- */
 const MCP_PAGE_SIZE = 8
 
+function mcpConnectionTag(row: AiopsMcpServerRow): { color: string; text: string } {
+  if (row.pendingUser === true) return { color: V.warn, text: '等待用户验证' }
+  if (row.connected) return { color: V.success, text: '已连接 · 按用户授权' }
+  return { color: V.text3, text: '未连接' }
+}
+
 function McpTab({ face }: { face: AiopsMcpFace }) {
   const [keyword, setKeyword] = useState('')
   const [page, setPage] = useState(1)
@@ -2069,7 +2075,8 @@ function McpTab({ face }: { face: AiopsMcpFace }) {
       await face.connectServer(row.name)
       await runQuery(page, 'page')
     } catch (reason: unknown) {
-      setError(reason instanceof Error ? reason.message : String(reason))
+      const detail = reason instanceof Error ? reason.message : String(reason)
+      setError(`${row.name}：${detail}`)
     } finally {
       setBusyName(null)
     }
@@ -2119,7 +2126,7 @@ function McpTab({ face }: { face: AiopsMcpFace }) {
             <Btn onClick={() => { void openConfig() }}>注册中心配置</Btn>
           </span>
         </div>
-        {error !== null && <div style={{ fontSize: 12.5, color: V.error, marginBottom: 10 }}>{error}</div>}
+        {error !== null && <div role="alert" style={{ fontSize: 12.5, color: V.error, marginBottom: 10 }}>{error}</div>}
         {data === undefined && error === null && <div style={{ fontSize: 12.5, color: V.text3 }}>加载中…</div>}
         {data !== undefined && data.total === 0 && (
           <div style={{ fontSize: 12.5, color: V.text3 }}>注册中心暂无匹配 MCP Server。</div>
@@ -2134,9 +2141,7 @@ function McpTab({ face }: { face: AiopsMcpFace }) {
                 desc={row.description}
                 tags={[
                   { color: V.text3, text: row.transport },
-                  row.connected
-                    ? { color: V.success, text: '已连接 · 按用户授权' }
-                    : { color: V.text3, text: '未连接' },
+                  mcpConnectionTag(row),
                 ]}
                 highlight={row.connected}
                 actions={<span style={{ display: 'flex', gap: 6 }}>

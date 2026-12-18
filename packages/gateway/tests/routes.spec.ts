@@ -185,6 +185,7 @@ async function fixture(
       restoreConnections: async () => { },
       setManagementUser: () => { },
       setManagementEndpoint: () => { },
+      setInteractiveIdentityResolver: () => { },
       allowsTool: () => false,
       mountForAgent: async () => { },
     } as never,

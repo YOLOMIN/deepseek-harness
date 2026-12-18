@@ -117,6 +117,21 @@ it('keeps RAG recall as an accessible settings row without the retrieval tester'
   await waitFor(() => expect(saveSettings).toHaveBeenCalledWith({ recallEnabled: false }))
 })
 
+it('shows when an MCP connection is waiting for a real user session', async () => {
+  const { props } = faces()
+  const row = {
+    name: 'ks-scmms-ops', description: '运维平台', version: '1.1.0',
+    transport: 'streamable-http', url: 'http://platform.test/mcp', connected: false, pendingUser: true,
+  }
+  props.mcp = {
+    listServers: vi.fn(async () => ({ total: 1, page: 1, pageSize: 8, rows: [row], connectedCount: 0 })),
+    getSettings: vi.fn(async () => ({ autoInvoke: true })),
+  } as unknown as Props['mcp']
+  render(<AiopsConsolePage {...props} useRemoteAccess={action => action === 'aiopsMcp/list'} />)
+  expect(await screen.findByText('等待用户验证')).toBeTruthy()
+  expect(screen.queryByText('握手失败：HTTP 401（请检查对接 Token）')).toBeNull()
+})
+
 it('keeps MCP invocation guidance inside the explanation tooltip', async () => {
   const { props } = faces()
   props.mcp = {

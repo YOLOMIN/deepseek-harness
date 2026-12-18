@@ -19,6 +19,8 @@ export interface AiopsMcpServerRow {
   readonly toolCount?: number | undefined
   /** Whether this host currently holds a live mcp-client mount for the server. */
   readonly connected: boolean
+  /** Whether background management discovery is waiting for a real user session. */
+  readonly pendingUser?: boolean
   /** Registry publish time in epoch milliseconds, when known. */
   readonly time?: number | undefined
 }

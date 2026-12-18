@@ -15,7 +15,7 @@ import { dirname, join } from 'node:path'
 import { mkdir, readFile, writeFile, rename } from 'node:fs/promises'
 import { Context, Fiber } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
-import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
+import { Remote, RemoteError, TypertRemoteService, type PeerScope } from '@deepseek-ai/dsh-typert-protocol'
 import { Config as McpClientConfig, apply as applyMcpClient, inject as mcpClientInject } from '@deepseek-ai/dsh-mcp-client'
 import { z as zod } from 'zod'
 import type {
@@ -46,6 +46,17 @@ export interface Config {
   /** Console login/write timeout in milliseconds; the console host runs slower under load. */
   consoleTimeoutMs: number
 }
+
+/** Current user and trusted platform credential resolved from a Remote Peer. */
+export interface InteractivePlatformIdentity {
+  readonly subject: string
+  readonly origin: string
+  readonly token: string
+}
+
+type InteractiveIdentityResolver = (
+  principal: PeerScope['principal'],
+) => InteractivePlatformIdentity | undefined
 
 /** Validated deployment choices. */
 export const Config = z.object({
@@ -151,6 +162,7 @@ export class AiopsMcpController extends TypertRemoteService {
   private managementUser = ''
   private managementOrigin = ''
   private managementToken = ''
+  private interactiveIdentityResolver: InteractiveIdentityResolver | undefined
   private persistence: Promise<void> = Promise.resolve()
 
   setManagementUser(username: string): void {
@@ -160,6 +172,20 @@ export class AiopsMcpController extends TypertRemoteService {
   setManagementEndpoint(origin: string, token: string): void {
     this.managementOrigin = new URL(origin).origin
     this.managementToken = token
+  }
+
+  setInteractiveIdentityResolver(resolver: InteractiveIdentityResolver): void {
+    this.interactiveIdentityResolver = resolver
+  }
+
+  private interactiveIdentity(): InteractivePlatformIdentity | undefined {
+    const principal = this.ctx.invocation?.peer.principal
+    if (principal === undefined) return undefined
+    const identity = this.interactiveIdentityResolver?.(principal)
+    if (identity === undefined) {
+      throw new RemoteError('aiops-mcp/connect', '当前用户没有可用的平台身份映射', { name: '-' })
+    }
+    return identity
   }
 
   private readonly delegatedMounts = new Map<string, Set<Fiber>>()
@@ -398,6 +424,7 @@ export class AiopsMcpController extends TypertRemoteService {
       url: AiopsMcpController.normalizeUrl(remote?.url),
       ...(connection === undefined || connection.pendingUser === true ? {} : { toolCount: connection.tools.length }),
       connected: connection !== undefined && connection.pendingUser !== true,
+      ...(connection?.pendingUser === true ? { pendingUser: true } : {}),
     }
   }
 
@@ -454,11 +481,15 @@ export class AiopsMcpController extends TypertRemoteService {
   async connect(input: { readonly name: string }): Promise<{ readonly connected: true; readonly toolCount: number }> {
     const parsed = nameSchema.safeParse(input)
     if (!parsed.success) throw invalid('name', 'MCP Server 名称无效')
-    return this.connectServer(parsed.data.name, false)
+    return this.connectServer(parsed.data.name, false, this.interactiveIdentity())
   }
 
   /** Connect one server, optionally retaining it for user-scoped discovery after a startup 401. */
-  private async connectServer(name: string, deferUserScope: boolean): Promise<{ readonly connected: true; readonly toolCount: number }> {
+  private async connectServer(
+    name: string,
+    deferUserScope: boolean,
+    identity?: InteractivePlatformIdentity,
+  ): Promise<{ readonly connected: true; readonly toolCount: number }> {
     const revision = this.revision
     const settings = await this.effectiveSettings()
     if (!settings.autoInvoke) {
@@ -474,16 +505,20 @@ export class AiopsMcpController extends TypertRemoteService {
     }
     const url = AiopsMcpController.normalizeUrl(entry.remotes?.[0]?.url)
     if (url === '') throw invalid('url', `该 MCP Server 缺少可用端点：${name}`)
+    if (identity !== undefined && new URL(url).origin !== new URL(identity.origin).origin) {
+      throw invalid('url', 'MCP 端点不属于当前用户所在平台')
+    }
+    const token = identity?.token ?? settings.authToken
     let tools: Connection['tools'] = []
     let pendingUser = false
     try {
-      tools = await this.handshake(name, url, settings.authToken)
+      tools = await this.handshake(name, url, token, identity?.subject)
     } catch (error) {
       if (!deferUserScope || !(error instanceof McpHandshakeError) || error.status !== 401) throw error
       pendingUser = true
     }
     if (revision !== this.revision) throw new Error('MCP settings changed during connection; retry')
-    this.connections.set(name, { url, token: settings.authToken, tools, pendingUser })
+    this.connections.set(name, { url, token, tools, pendingUser })
     try { await this.saveConnections() }
     catch (error) { await this.disconnectOne(name); throw error }
     return { connected: true, toolCount: tools.length }
@@ -516,11 +551,17 @@ export class AiopsMcpController extends TypertRemoteService {
     const parsed = registerSchema.safeParse(input)
     if (!parsed.success) throw invalid('input', `注册参数无效：${parsed.error.issues[0]?.message ?? 'unknown'}`)
     const { name, description, url, version } = parsed.data
+    const identity = this.interactiveIdentity()
+    if (identity !== undefined && new URL(url).origin !== new URL(identity.origin).origin) {
+      throw invalid('url', 'MCP 端点不属于当前用户所在平台')
+    }
     if ((await this.fetchServers()).some(row => row.name === name)) {
       throw invalid('name', `注册中心已存在同名 MCP Server：${name}`)
     }
     const settings = await this.effectiveSettings()
-    const tools = await this.handshake(name, url, settings.authToken)
+    const tools = await this.handshake(
+      name, url, identity?.token ?? settings.authToken, identity?.subject,
+    )
     const endpoint = new URL(url)
     const body = new URLSearchParams({
       namespaceId: settings.namespaceId,
@@ -656,6 +697,7 @@ export class AiopsMcpController extends TypertRemoteService {
       registryOrigin: parsed.data.registryOrigin.replace(/\/$/u, ''),
       consoleOrigin: parsed.data.consoleOrigin.replace(/\/$/u, ''),
     }
+    const identity = this.interactiveIdentity()
     const servers = await this.fetchServers(settings)
     if (settings.consoleUsername === '' || settings.consolePassword === '') {
       throw invalid('console', '未配置 Nacos 控制台账号：请填写控制台账号与密码后测试')
@@ -666,7 +708,12 @@ export class AiopsMcpController extends TypertRemoteService {
       const name = server.name ?? 'unknown'
       const url = AiopsMcpController.normalizeUrl(server.remotes?.[0]?.url)
       if (url === '') throw invalid('url', `该 MCP Server 缺少可用端点：${name}`)
-      const tools = await this.handshake(name, url, settings.authToken)
+      if (identity !== undefined && new URL(url).origin !== new URL(identity.origin).origin) {
+        throw invalid('url', 'MCP 端点不属于当前用户所在平台')
+      }
+      const tools = await this.handshake(
+        name, url, identity?.token ?? settings.authToken, identity?.subject,
+      )
       toolCount += tools.length
     }
     return {
@@ -739,7 +786,8 @@ export class AiopsMcpController extends TypertRemoteService {
       params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'aiops-console', version: '0.1' } },
     })
     if (!init.ok) {
-      throw new McpHandshakeError(init.status, `握手失败：HTTP ${init.status}（请检查对接 Token）`, name)
+      const reason = init.status === 401 ? '当前用户或平台 Token 未被接受' : '请检查平台端点'
+      throw new McpHandshakeError(init.status, `握手失败：HTTP ${init.status}（${reason}）`, name)
     }
     const sessionId = init.headers.get('mcp-session-id') ?? undefined
     await post({ jsonrpc: '2.0', method: 'notifications/initialized' }, sessionId)

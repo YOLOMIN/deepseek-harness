@@ -183,6 +183,26 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     peer?: PeerScope
   }
   const externalUsers = new Map<string, UserPool>();
+  mcpController.setInteractiveIdentityResolver((principal) => {
+    if (principal.kind === 'platform-user') {
+      const user = [...externalUsers.values()].find(
+        candidate => candidate.uid === principal.uid && candidate.peer?.signal.aborted !== true,
+      );
+      if (user === undefined) {return undefined;}
+      return {
+        subject: user.externalUser,
+        origin: user.connection.origin,
+        token: user.connection.mcpToken,
+      };
+    }
+    if (principal.kind === 'owner' && principal.username !== undefined) {
+      const subject = config.localPlatformUsers[principal.username];
+      if (subject === undefined) {return undefined;}
+      const connection = platformRegistry.default;
+      return { subject, origin: connection.origin, token: connection.mcpToken };
+    }
+    return undefined;
+  });
   const externalUserIds = await ExternalUserIds.open(
     join(dirname(resolve(config.historyPath)), 'external-user-ids.json'),
   );
