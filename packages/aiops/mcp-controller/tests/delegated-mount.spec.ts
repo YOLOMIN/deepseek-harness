@@ -77,13 +77,8 @@ async function fixture(): Promise<{
   const config: Config = {
     registryOrigin: probe.origin,
     namespaceId: 'public',
-    authToken: 'probe-token',
-    consoleOrigin: '',
-    consoleUsername: '',
-    consolePassword: '',
     settingsPath: join(directory, 'settings.json'),
     requestTimeoutMs: 5000,
-    consoleTimeoutMs: 5000,
   }
   const controller = new AiopsMcpController(ctx, config)
   await controller.connect({ name: 'ks-scmms-ops' })

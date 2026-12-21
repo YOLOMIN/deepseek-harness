@@ -132,6 +132,28 @@ it('shows when an MCP connection is waiting for a real user session', async () =
   expect(screen.queryByText('握手失败：HTTP 401（请检查对接 Token）')).toBeNull()
 })
 
+it('configures only registry read settings without global or console credentials', async () => {
+  const { props } = faces()
+  const testSettings = vi.fn(async () => ({ serverCount: 1, message: '连接成功' }))
+  props.mcp = {
+    listServers: vi.fn(async () => ({ total: 0, page: 1, pageSize: 8, rows: [], connectedCount: 0 })),
+    getSettings: vi.fn(async () => ({
+      registryOrigin: 'http://registry.test:9080', namespaceId: 'public', autoInvoke: true,
+    })),
+    testSettings,
+  } as unknown as Props['mcp']
+  render(<AiopsConsolePage {...props} useRemoteAccess={action => action === 'aiopsMcp/list'} />)
+  fireEvent.click(await screen.findByRole('button', { name: '注册中心配置' }))
+  const origin = await screen.findByPlaceholderText('http://registry.example.test:9080')
+  expect(screen.queryByText(/MCP 对接 Token/)).toBeNull()
+  expect(screen.queryByText(/高级配置/)).toBeNull()
+  fireEvent.change(origin, { target: { value: 'http://192.168.32.114:9080' } })
+  fireEvent.click(screen.getByRole('button', { name: '测试连接' }))
+  await waitFor(() => expect(testSettings).toHaveBeenCalledWith({
+    registryOrigin: 'http://192.168.32.114:9080', namespaceId: 'public', autoInvoke: true,
+  }))
+})
+
 it('keeps MCP invocation guidance inside the explanation tooltip', async () => {
   const { props } = faces()
   props.mcp = {

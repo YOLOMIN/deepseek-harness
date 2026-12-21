@@ -14,13 +14,8 @@ function fixture() {
   const config: Config = {
     registryOrigin: 'http://registry.test',
     namespaceId: 'public',
-    authToken: 'tok',
-    consoleOrigin: 'http://console.test:8080',
-    consoleUsername: 'nacos',
-    consolePassword: 'nacos',
     settingsPath: resolve(dir, 'settings.json'),
     requestTimeoutMs: 5000,
-    consoleTimeoutMs: 10000,
   }
   const controller = new AiopsMcpController(ctx, config)
   return { controller, dir, ctx }
@@ -54,10 +49,6 @@ const SERVER = {
 const SETTINGS = {
   registryOrigin: 'http://override.test:9080',
   namespaceId: 'ops',
-  authToken: 'tok2',
-  consoleOrigin: 'http://console.test:8080',
-  consoleUsername: 'nacos',
-  consolePassword: 'nacos',
   autoInvoke: true,
 }
 
@@ -110,18 +101,12 @@ describe('AiopsMcpController.list', () => {
 })
 
 describe('AiopsMcpController settings', () => {
-  it('has no deployment-specific console address default', () => {
+  it('does not expose legacy credentials from deployment defaults', () => {
     const [config] = z.resolve({ registryOrigin: 'http://registry.example.test:9080' }, ConfigSchema, {}) as [Config]
-    expect(config.consoleOrigin).toBe('')
-  })
-
-  it('refuses console login without an explicitly configured URL', async () => {
-    const { controller } = fixture()
-    const calls: string[] = []
-    stubFetch((url) => { calls.push(url); return { json: { servers: [] } } })
-    await expect(controller.testSettings({ ...SETTINGS, consoleOrigin: '' }))
-      .rejects.toMatchObject({ code: 'aiops-mcp/invalid' })
-    expect(calls.every(url => url.startsWith(SETTINGS.registryOrigin))).toBe(true)
+    expect(config.namespaceId).toBe('public')
+    expect(config).not.toHaveProperty('authToken')
+    expect(config).not.toHaveProperty('consoleOrigin')
+    expect(config).not.toHaveProperty('consolePassword')
   })
 
   it('falls back to plugin config and honors the persisted override', async () => {
@@ -129,10 +114,6 @@ describe('AiopsMcpController settings', () => {
     expect(await controller.getSettings()).toEqual({
       registryOrigin: 'http://registry.test',
       namespaceId: 'public',
-      authToken: 'tok',
-      consoleOrigin: 'http://console.test:8080',
-      consoleUsername: 'nacos',
-      consolePassword: 'nacos',
       autoInvoke: true,
     })
     await controller.saveSettings(SETTINGS)
@@ -156,40 +137,19 @@ describe('AiopsMcpController settings', () => {
 })
 
 describe('AiopsMcpController.testSettings', () => {
-  it('verifies the registry, fresh console login and endpoint handshakes without mounting', async () => {
+  it('checks only registry reads without console credentials or endpoint handshakes', async () => {
     const { controller } = fixture()
-    const methods: string[] = []
-    stubFetch((url, init) => {
-      if (url.includes('/v0/servers')) return { json: { servers: [{ server: SERVER }] } }
-      if (url.endsWith('/v1/auth/login')) return { json: { accessToken: 'fresh-console-token' } }
-      const body = JSON.parse(init?.body ?? '{}') as { method?: string }
-      methods.push(body.method ?? '')
-      if (body.method === 'initialize') return { json: { result: {} }, headers: { 'mcp-session-id': 's1' } }
-      if (body.method === 'notifications/initialized') return { json: {} }
-      return { json: { result: { tools: [{ name: 'node-list', description: 'list' }, { name: 'alarm-list', description: 'alarms' }] } } }
+    const calls: string[] = []
+    stubFetch((url) => {
+      calls.push(url)
+      return { json: { servers: [{ server: SERVER }] } }
     })
     const result = await controller.testSettings(SETTINGS)
-    expect(result).toMatchObject({ serverCount: 1, toolCount: 2 })
-    expect(methods).toEqual(['initialize', 'notifications/initialized', 'tools/list'])
-    expect(JSON.stringify(result)).not.toContain('fresh-console-token')
-    expect(JSON.stringify(result)).not.toContain(SETTINGS.consolePassword)
-  })
-
-  it('reports console authentication and endpoint HTTP failures', async () => {
-    const { controller } = fixture()
-    stubFetch((url) => {
-      if (url.includes('/v0/servers')) return { json: { servers: [] } }
-      return { status: 403, json: {} }
-    })
-    await expect(controller.testSettings(SETTINGS)).rejects.toThrow('HTTP 403')
-    stubFetch((url, init) => {
-      if (url.includes('/v0/servers')) return { json: { servers: [{ server: SERVER }] } }
-      if (url.endsWith('/v1/auth/login')) return { json: { accessToken: 'token' } }
-      const body = JSON.parse(init?.body ?? '{}') as { method?: string }
-      if (body.method === 'initialize') return { status: 401, json: {} }
-      return { json: {} }
-    })
-    await expect(controller.testSettings(SETTINGS)).rejects.toThrow('握手失败：HTTP 401')
+    expect(result.serverCount).toBe(1)
+    expect(result).not.toHaveProperty('toolCount')
+    expect(calls).toHaveLength(1)
+    expect(calls[0]).toContain('/v0/servers')
+    expect(JSON.stringify(result)).not.toContain('consolePassword')
   })
 })
 
@@ -265,56 +225,6 @@ describe('AiopsMcpController detail/connect guards', () => {
       return { status: 401, json: {} }
     })
     await expect(controller.connect({ name: 'ks-scmms-ops' })).rejects.toMatchObject({ code: 'aiops-mcp/connect' })
-  })
-})
-
-describe('AiopsMcpController register/unregister', () => {
-  it('discovers tools by handshake and writes server/tool specs through the console', async () => {
-    const { controller } = fixture()
-    const calls: Array<{ url: string; method: string }> = []
-    stubFetch((url, init) => {
-      calls.push({ url, method: init?.method ?? 'GET' })
-      if (url.includes('/v0/servers')) return { json: { servers: [] } }
-      if (url.endsWith('/v1/auth/login')) return { json: { accessToken: 'tok-console' } }
-      if (url.includes('/v3/console/ai/mcp')) return { json: { code: 0, data: 'id-1' } }
-      if (url.includes('platform.example.test:9091/mcp')) {
-        const body = JSON.parse(init?.body ?? '{}') as { method?: string }
-        if (body.method === 'initialize') return { json: { result: { capabilities: {} } }, headers: { 'mcp-session-id': 's1' } }
-        if (body.method === 'notifications/initialized') return { json: {} }
-        if (body.method === 'tools/list') {
-          return { json: { result: { tools: [{ name: 'metric-query', description: 'q', inputSchema: { type: 'object' } }] } } }
-        }
-      }
-      return { status: 404, json: {} }
-    })
-    const result = await controller.register({ name: 'ks-scmms-ops', description: 'd', url: 'http://platform.example.test:9091/mcp' })
-    expect(result).toEqual({ registered: true, toolCount: 1 })
-    const write = calls.find(call => call.url.includes('/v3/console/ai/mcp'))
-    expect(write?.method).toBe('POST')
-    expect(write?.url).toContain('accessToken=tok-console')
-  })
-
-  it('unregisters through the console and tolerates a missing live connection', async () => {
-    const { controller } = fixture()
-    const calls: Array<{ url: string; method: string }> = []
-    stubFetch((url, init) => {
-      calls.push({ url, method: init?.method ?? 'GET' })
-      if (url.endsWith('/v1/auth/login')) return { json: { accessToken: 'tok-console' } }
-      if (url.includes('/v3/console/ai/mcp')) return { json: { code: 0, data: 'ok' } }
-      return { json: { servers: [] } }
-    })
-    await expect(controller.unregister({ name: 'ks-scmms-ops' })).resolves.toEqual({ unregistered: true })
-    const write = calls.find(call => call.url.includes('/v3/console/ai/mcp'))
-    expect(write?.method).toBe('DELETE')
-  })
-
-  it('rejects duplicate registration and invalid input at the wire boundary', async () => {
-    const { controller } = fixture()
-    stubFetch(() => ({ json: { servers: [{ server: SERVER }] } }))
-    await expect(controller.register({ name: 'ks-scmms-ops', description: '', url: 'http://x.test/mcp' }))
-      .rejects.toMatchObject({ code: 'aiops-mcp/invalid' })
-    await expect(controller.register({ name: 'bad name!', description: '', url: 'http://x.test/mcp' }))
-      .rejects.toMatchObject({ code: 'aiops-mcp/invalid' })
   })
 })
 

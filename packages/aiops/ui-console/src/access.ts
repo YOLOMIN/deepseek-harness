@@ -15,8 +15,6 @@ export const CONSOLE_MANAGEMENT_ACTIONS = [
   'aiopsMcp/detail',
   'aiopsMcp/connect',
   'aiopsMcp/disconnect',
-  'aiopsMcp/register',
-  'aiopsMcp/unregister',
   'aiopsMcp/getSettings',
   'aiopsMcp/saveSettings',
   'aiopsMcp/testSettings',

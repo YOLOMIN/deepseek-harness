@@ -1951,9 +1951,8 @@ function McpTab({ face }: { face: AiopsMcpFace }) {
   const [switchSaving, setSwitchSaving] = useState(false)
   const [configOpen, setConfigOpen] = useState(false)
   const [configDraft, setConfigDraft] = useState<AiopsMcpSettings>({
-    registryOrigin: '', namespaceId: 'public', authToken: '', consoleOrigin: '', consoleUsername: '', consolePassword: '', autoInvoke: true,
+    registryOrigin: '', namespaceId: 'public', autoInvoke: true,
   })
-  const [unregistering, setUnregistering] = useState<AiopsMcpServerRow | null>(null)
   const [configError, setConfigError] = useState<string | null>(null)
   const [configSaving, setConfigSaving] = useState(false)
   const [configTesting, setConfigTesting] = useState(false)
@@ -2006,7 +2005,6 @@ function McpTab({ face }: { face: AiopsMcpFace }) {
       const result = await face.testSettings({
         ...configDraft,
         registryOrigin: configDraft.registryOrigin.trim(),
-        consoleOrigin: configDraft.consoleOrigin.trim(),
       })
       setConfigTestResult(result.message)
     } catch (reason: unknown) {
@@ -2024,7 +2022,6 @@ function McpTab({ face }: { face: AiopsMcpFace }) {
       const saved = await face.saveSettings({
         ...configDraft,
         registryOrigin: configDraft.registryOrigin.trim(),
-        consoleOrigin: configDraft.consoleOrigin.trim(),
       })
       setSettings(saved)
       setConfigOpen(false)
@@ -2033,21 +2030,6 @@ function McpTab({ face }: { face: AiopsMcpFace }) {
       setConfigError(reason instanceof Error ? reason.message : String(reason))
     } finally {
       setConfigSaving(false)
-    }
-  }
-
-  const confirmUnregister = async () => {
-    if (unregistering === null || busyName !== null) return
-    setBusyName(unregistering.name)
-    try {
-      await face.unregisterServer(unregistering.name)
-      setUnregistering(null)
-      setDetail(null)
-      await runQuery(page, 'page')
-    } catch (reason: unknown) {
-      setError(reason instanceof Error ? reason.message : String(reason))
-    } finally {
-      setBusyName(null)
     }
   }
 
@@ -2180,65 +2162,33 @@ function McpTab({ face }: { face: AiopsMcpFace }) {
         <div style={{ position: 'fixed', inset: 0, background: 'rgba(15,17,21,.45)', backdropFilter: 'blur(2px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 3000 }}>
           <div style={{ ...card, width: 420, padding: '16px 18px', display: 'grid', gap: 10, boxShadow: '0 12px 40px rgba(0,0,0,.28)' }}>
             <div style={{ fontSize: 14, fontWeight: 600, color: V.text }}>注册中心配置</div>
-            <label style={{ display: 'grid', gap: 4 }}>
+            <label htmlFor="mcp-registry-origin" style={{ display: 'grid', gap: 4 }}>
               <span style={{ fontSize: 12, color: V.text3 }}>注册中心地址</span>
               <input
+                id="mcp-registry-origin"
+                name="registryOrigin"
+                type="url"
+                autoComplete="url"
+                spellCheck={false}
                 value={configDraft.registryOrigin}
                 onChange={(e) => { setConfigDraft({ ...configDraft, registryOrigin: e.target.value }) }}
                 placeholder="http://registry.example.test:9080"
                 style={{ padding: '6px 10px', borderRadius: 6, border: `1px solid ${V.border}`, fontSize: 12.5, background: 'transparent', color: V.text, fontFamily: V.mono }}
               />
             </label>
-            <label style={{ display: 'grid', gap: 4 }}>
+            <label htmlFor="mcp-registry-namespace" style={{ display: 'grid', gap: 4 }}>
               <span style={{ fontSize: 12, color: V.text3 }}>命名空间</span>
               <input
+                id="mcp-registry-namespace"
+                name="namespaceId"
+                autoComplete="off"
+                spellCheck={false}
                 value={configDraft.namespaceId}
                 onChange={(e) => { setConfigDraft({ ...configDraft, namespaceId: e.target.value }) }}
                 placeholder="public"
                 style={{ padding: '6px 10px', borderRadius: 6, border: `1px solid ${V.border}`, fontSize: 12.5, background: 'transparent', color: V.text, fontFamily: V.mono }}
               />
             </label>
-            <label style={{ display: 'grid', gap: 4 }}>
-              <span style={{ fontSize: 12, color: V.text3 }}>MCP 对接 Token <Note>连接时以 Bearer 方式携带。</Note></span>
-              <input
-                type="password"
-                value={configDraft.authToken}
-                onChange={(e) => { setConfigDraft({ ...configDraft, authToken: e.target.value }) }}
-                placeholder="平台分配的对接口令"
-                style={{ padding: '6px 10px', borderRadius: 6, border: `1px solid ${V.border}`, fontSize: 12.5, background: 'transparent', color: V.text, fontFamily: V.mono }}
-              />
-            </label>
-            <details style={{ borderTop: `1px solid ${V.border}`, paddingTop: 8 }}>
-              <summary style={{ fontSize: 12, color: V.text2, cursor: 'pointer' }}>高级配置（仅添加/注销 MCP Server 时使用）</summary>
-              <div style={{ display: 'grid', gap: 10, marginTop: 10 }}>
-                <div style={{ fontSize: 12, color: V.text3 }}>Nacos 控制台账号 <Note>注册和注销 MCP Server 时写入所用的控制台账号。</Note></div>
-                <label style={{ display: 'grid', gap: 4 }}>
-                  <span style={{ fontSize: 12, color: V.text3 }}>控制台地址</span>
-                  <input
-                    value={configDraft.consoleOrigin}
-                    onChange={(e) => { setConfigDraft({ ...configDraft, consoleOrigin: e.target.value }) }}
-                    placeholder="http://nacos.example.test:8080"
-                    style={{ padding: '6px 10px', borderRadius: 6, border: `1px solid ${V.border}`, fontSize: 12.5, background: 'transparent', color: V.text, fontFamily: V.mono }}
-                  />
-                </label>
-                <label style={{ display: 'grid', gap: 4 }}>
-                  <span style={{ fontSize: 12, color: V.text3 }}>控制台账号 / 密码</span>
-                  <input
-                    value={configDraft.consoleUsername}
-                    onChange={(e) => { setConfigDraft({ ...configDraft, consoleUsername: e.target.value }) }}
-                    placeholder="nacos"
-                    style={{ padding: '6px 10px', borderRadius: 6, border: `1px solid ${V.border}`, fontSize: 12.5, background: 'transparent', color: V.text, fontFamily: V.mono }}
-                  />
-                  <input
-                    type="password"
-                    value={configDraft.consolePassword}
-                    onChange={(e) => { setConfigDraft({ ...configDraft, consolePassword: e.target.value }) }}
-                    placeholder="控制台密码"
-                    style={{ padding: '6px 10px', borderRadius: 6, border: `1px solid ${V.border}`, fontSize: 12.5, background: 'transparent', color: V.text, fontFamily: V.mono }}
-                  />
-                </label>
-              </div>
-            </details>
             {configError !== null && <div role="alert" style={{ fontSize: 12.5, color: V.error, lineHeight: 1.6, overflowWrap: 'anywhere' }}>{configError}</div>}
             {configTestResult !== null && <div role="status" style={{ fontSize: 12.5, color: V.success, lineHeight: 1.6 }}>{configTestResult}</div>}
             <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
@@ -2258,10 +2208,7 @@ function McpTab({ face }: { face: AiopsMcpFace }) {
           onClose={() => { setDetail(null) }}
           className={css.mcpDetailDialog}
           contentClassName={css.mcpDetailContent}
-          footer={<>
-            <Btn danger onClick={() => { setUnregistering(detail.row) }}>注销</Btn>
-            <Btn onClick={() => { setDetail(null) }}>关闭</Btn>
-          </>}
+          footer={<Btn onClick={() => { setDetail(null) }}>关闭</Btn>}
         >
           <div style={{ fontSize: 12.5, color: V.text2, lineHeight: 1.9 }}>
             <div>名称：<span style={{ fontFamily: V.mono }}>{detail.row.name}</span></div>
@@ -2287,20 +2234,6 @@ function McpTab({ face }: { face: AiopsMcpFace }) {
         </Modal>
       )}
 
-      {unregistering !== null && (
-        <div style={{ position: 'fixed', inset: 0, background: 'rgba(15,17,21,.45)', backdropFilter: 'blur(2px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 3000 }}>
-          <div style={{ ...card, width: 380, padding: '16px 18px', display: 'grid', gap: 10, boxShadow: '0 12px 40px rgba(0,0,0,.28)' }}>
-            <div style={{ fontSize: 14, fontWeight: 600, color: V.text }}>注销 MCP Server</div>
-            <div style={{ fontSize: 13, color: V.text2, lineHeight: 1.7 }}>
-              确认从注册中心注销「{unregistering.name}」？本机的连接会先行断开，注册条目删除后不可恢复（可重新注册）。
-            </div>
-            <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
-              <Btn onClick={() => { setUnregistering(null) }}>取消</Btn>
-              <Btn danger onClick={() => { void confirmUnregister() }}>{busyName === unregistering.name ? '注销中…' : '确认注销'}</Btn>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   )
 }

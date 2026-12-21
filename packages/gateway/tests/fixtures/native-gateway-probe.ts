@@ -201,15 +201,11 @@ export async function apply(ctx: Context): Promise<void> {
     {
       registryOrigin: platformOrigin,
       namespaceId: 'public',
-      authToken: 'service-probe',
-      consoleOrigin: '',
-      consoleUsername: '',
-      consolePassword: '',
       settingsPath: join(home, 'managed-mcp.json'),
       requestTimeoutMs: 5000,
-      consoleTimeoutMs: 5000,
     },
   );
+  controller.setManagementEndpoint(platformOrigin, 'service-probe');
   await controller.connect({ name: 'scheduler-tools' });
   if (controller.allowsTool('mcp__scheduler-tools__identity')
     || controller.allowsTool('mcp__other__identity')) {

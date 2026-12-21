@@ -38,17 +38,13 @@
         skillsDir: !!js process.env.DSH_HOME + "/skills"
         registryOrigin: !!js process.env.DSH_REGISTRY_ORIGIN || ""
 
-    # MCP 接口管理：Nacos MCP 注册中心清单（/v0/servers），连接即动态挂载
-    # mcp-client（工具即时对智能体可见），断开即卸载；authToken 为平台 MCP 对接口令。
+    # MCP 接口管理：Nacos MCP 注册中心只读清单（/v0/servers），连接即动态挂载
+    # mcp-client（工具即时对智能体可见），断开即卸载；平台凭据由平台连接提供。
     - id: aiops-mcp-controller
       name: '@deepseek-ai/dsh-aiops-mcp-controller'
       config:
         settingsPath: !!js process.env.DSH_HOME + "/aiops-mcp-registry.json"
         registryOrigin: !!js process.env.DSH_REGISTRY_ORIGIN || ""
-        authToken: !!js process.env.DSH_REGISTRY_TOKEN || ""
-        consoleOrigin: !!js process.env.DSH_NACOS_CONSOLE_ORIGIN || ""
-        consoleUsername: !!js process.env.DSH_NACOS_USERNAME || ""
-        consolePassword: !!js process.env.DSH_NACOS_PASSWORD || ""
 
     # RAG 管理：KBMatrix 知识库（data-infra FastAPI 读写面）代理——知识库清单/创建/删除、
     # 文档分页/上传/删除、分块浏览、检索测试；令牌经 web 前门 login-local 获取并内存缓存，

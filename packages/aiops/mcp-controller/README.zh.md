@@ -23,7 +23,7 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
-在 Web 组合中挂载 `@deepseek-ai/dsh-aiops-mcp-controller`（见 `aiops.patch.yml`）。配置字段：`registryOrigin`（必填，如 `http://registry.example.test:9080`）、`namespaceId`（默认 `public`）、`authToken`（默认空；连接时以 Bearer 携带的对接口令）、`consoleOrigin`/`consoleUsername`/`consolePassword`（注册/注销写入所用的 Nacos 控制台账号）、`settingsPath`（默认 `~/.dsh/aiops-mcp-registry.json`）、`requestTimeoutMs`（默认 15000）、`consoleTimeoutMs`（默认 60000；控制台写入在高负载下更慢）。控制台经 `ctx.remote.aiopsMcp.list` 查询、`detail` 查看详情、按名称连接/断开，经 `register`（先握手端点发现工具清单再写控制台 API）/ `unregister` 注册与注销。注册中心配置弹窗与调用开关经 `getSettings`/`saveSettings` 读写；覆盖值持久化在 DSH 用户根目录旁，保存即生效。关闭自动调用会断开全部已连接服务并拒绝新连接。类上声明 `inject: ['tools']`，因为动态挂载的 mcp-client 子插件只能经本上下文解析服务。
+在 Web 组合中挂载 `@deepseek-ai/dsh-aiops-mcp-controller`（见 `aiops.patch.yml`）。配置字段：`registryOrigin`（必填，如 `http://registry.example.test:9080`）、`namespaceId`（默认 `public`）、`settingsPath`（默认 `~/.dsh/aiops-mcp-registry.json`）和 `requestTimeoutMs`（默认 15000）。控制台经 `ctx.remote.aiopsMcp.list` 查询、`detail` 查看详情、按名称连接/断开；服务注册和注销统一在 Nacos 控制台完成，不在此只读对接中提供写操作。注册中心配置弹窗与调用开关经 `getSettings`/`saveSettings` 读写；覆盖值持久化在 DSH 用户根目录旁，保存即生效。`testSettings` 只验证注册中心可读，不登录 Nacos，也不批量握手清单端点。关闭自动调用会断开全部已连接服务并拒绝新连接。类上声明 `inject: ['tools']`，因为动态挂载的 mcp-client 子插件只能经本上下文解析服务。
 
 ## 模型体验
 
@@ -37,16 +37,13 @@ kind: "package-reference"
 
 <a id="known-limitations-and-deferred-work"></a>
 
-- 显式连接的名称保存于 `<settingsPath>.connections.json`；Gateway 启动经注册中心查询和握手恢复，凭据仍由设置保存。修改注册中心、命名空间或端点凭据会断开已有能力，需明确重新连接。
+- 显式连接的名称保存于 `<settingsPath>.connections.json`；Gateway 启动经注册中心查询和握手恢复。各平台凭据保存在平台连接中，不写入注册中心设置。修改注册中心或命名空间会断开已有能力，需明确重新连接。
 - 新连接在创建或恢复 Agent 时挂载；断开或关闭调用立即撤销已有挂载，在下一轮诊断前重新连接。仅带服务凭据的启动握手被 HTTP 401 拒绝时，连接保持启用但未连接，待 Agent 初始化携带已验证用户主体重试；其他启动核验失败仍拒绝启动。
 - 工具清单在连接握手或用户级 Agent 初始化时观测；待用户授权或从未连接的服务在详情弹窗中不显示工具。
-- 注册/注销写入走 Nacos 控制台管理 API（`POST|DELETE /v3/console/ai/mcp`），使用配置的控制台账号。
 
 <a id="dev-note"></a>
 ### 开发说明
 
 注册表面拒绝 `limit > 100`（`server limit match`），控制器取一页 100 条后本地分页。fork 在端点协议缺失时发出 `null://` scheme，控制器归一化为 `http://`。wire 方法名避开 RemoteNamespaceService 保留的 `install`/`remove`。
-
-`consoleOrigin` 不再提供绑定某台机器的默认地址。测试控制台登录或注册/注销服务前，必须通过部署 patch 或 MCP 配置显式填写；页面保存的配置优先于部署 patch。示例域名仅用于说明，不会作为连接回退地址。
 
 端点可能在仅带服务凭据的连接检测中返回空工具清单。Agent 初始化时会对可信平台来源携带已验证用户凭据重新发现工具，实际可调用清单仍由上游用户权限决定。
