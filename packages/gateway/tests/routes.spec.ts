@@ -381,6 +381,14 @@ it('skips only missing native sessions when projecting approvals', async () => {
   expect(body.data).toHaveLength(1);
   expect(body.data[0]).toMatchObject({ id: 'call-pending', status: 'pending' });
 });
+it('keeps valid history when a persisted native owner points to a missing session', async () => {
+  const { origin, userFetch } = await fixture(
+    true, undefined, false, 1, true, false, false, ['gateway-secret'], '', {}, [], true,
+  );
+  const response = await userFetch(`${origin}/api/aiops/sessions`);
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({ status: 0, data: [{ id: 'persisted-native' }] });
+});
 it('replays an owned native session when the platform omits user on the history GET', async () => {
   const { origin } = await fixture(true, undefined, true, 1, true);
   const admitted = await fetch(`${origin}/api/aiops/sessions`, {

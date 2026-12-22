@@ -19,7 +19,7 @@ kind: "package-reference"
 
 `/api/aiops/` 下的私有接口包括 `chat`、`permission`、`cancel`、`sessions`、`overview`、`session`、`mode`，以及 `approvals`、`approvals/:id/approve`、`approvals/:id/reject`、`approvals/:id/executions`。chat 使用 SSE。原生 `approval/asked` 事件生成平台已有的 `permission` 审批卡；权限答复和审批 API 按工具 `callId` 完成同一个原生审批请求。平台必须根据转发的服务凭据与主体，对 MCP 操作执行发起用户的权限检查。
 
-诊断统一使用 DSH 原生会话。创建仅限配置的工作区，prompt、cancel、page、follow 和 projections 必须属于当前用户；不授予 owner 权限。旧 ACP 历史仅供读取，不再执行或续聊，继续诊断时需新建原生会话。原生审批历史从会话事件投影，归属存储位于 `historyPath` 同级；审批投影跳过已不存在的历史会话，其他会话读取异常仍明确返回。
+诊断统一使用 DSH 原生会话。创建仅限配置的工作区，prompt、cancel、page、follow 和 projections 必须属于当前用户；不授予 owner 权限。旧 ACP 历史仅供读取，不再执行或续聊，继续诊断时需新建原生会话。原生审批历史从会话事件投影，归属存储位于 `historyPath` 同级；审批投影和历史列表跳过已不存在的历史会话，其他会话读取异常仍明确返回。
 
 `gatewayUserIdleTimeoutMs` 默认为八小时。活动 HTTP 请求（包括 SSE 轮次）保留用户池，全部请求结束后才开始空闲计时。空闲回收及插件卸载释放用户资源；卸载移除授权策略。这是资源保留策略，不是平台登录续期策略。原生执行会重新校验当前 HTTP 或浏览器 Peer 关联的凭据，不能使用同一数字 uid 下其他登录的凭据。
 

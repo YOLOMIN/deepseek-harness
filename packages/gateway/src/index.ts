@@ -513,9 +513,19 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
 
   async function userHistory() {
     const user = current();
-    const native = await Promise.all(
-      nativeOwners.sessions(user.uid).map(id => readNativeHistory(ctx, user.peer, id)),
-    );
+    const native = (await Promise.all(
+      nativeOwners.sessions(user.uid).map(async (id) => {
+        try {
+          return [await readNativeHistory(ctx, user.peer, id)];
+        } catch (error) {
+          if (error instanceof RemoteError && error.code === 'session/not-found') {
+            ctx.logger.warn(`Skipping missing native session: ${id}`);
+            return [];
+          }
+          throw error;
+        }
+      }),
+    )).flat();
     const legacy = await readLegacyHistory(
       join(
         dirname(resolve(config.historyPath)),
