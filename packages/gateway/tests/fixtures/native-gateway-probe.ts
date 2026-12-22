@@ -298,6 +298,7 @@ export async function apply(ctx: Context): Promise<void> {
           peer: peer(7),
           workspaceId: workspace.id,
           owners,
+          titleFallbackTimeoutMs: 0,
           message: 'inspect pressure',
           signal: new AbortController().signal,
           send: frame => frames.push(frame),
@@ -311,13 +312,16 @@ export async function apply(ctx: Context): Promise<void> {
       const agent = ctx.agents.get(id)!;
       await agent.whenIdle();
       if (frames[0]?.event !== 'session'
+        || frames.filter(frame => frame.event === 'title').length !== 1
+        || frames.find(frame => frame.event === 'title')?.data.title !== '# Inspect node pressure'
         || frames.filter(frame => frame.event === 'final').length !== 1
         || frames.find(frame => frame.event === 'final')?.data.text !== plan
         || frames.some(frame => frame.event === 'error')) {
         throw new Error(`successful native stream invalid: ${JSON.stringify(frames)}`);
       }
       const history = await readNativeHistory(ctx, peer(7), id);
-      if (history.active || history.durationMs === null || history.conclusion !== plan) {
+      if (history.active || history.durationMs === null || history.conclusion !== plan
+        || history.title !== '# Inspect node pressure') {
         throw new Error(`successful history lost answer or duration: ${JSON.stringify(history)}`);
       }
       let denied = false;
@@ -340,6 +344,7 @@ export async function apply(ctx: Context): Promise<void> {
             peer: peer(7),
             workspaceId: workspace.id,
             owners,
+            titleFallbackTimeoutMs: 0,
             sessionId: id,
             message: `follow-up ${round}`,
             signal: new AbortController().signal,
@@ -365,6 +370,7 @@ export async function apply(ctx: Context): Promise<void> {
               peer: peer(8),
               workspaceId: workspace.id,
               owners,
+              titleFallbackTimeoutMs: 0,
               sessionId: id,
               message: 'foreign follow-up',
               signal: new AbortController().signal,
@@ -535,6 +541,7 @@ export async function apply(ctx: Context): Promise<void> {
             peer: peer(uid),
             workspaceId: workspace.id,
             owners,
+            titleFallbackTimeoutMs: 0,
             message: 'create from native driver',
             signal: new AbortController().signal,
             send: frame => newFrames.push(frame),
@@ -542,7 +549,7 @@ export async function apply(ctx: Context): Promise<void> {
         );
         const newId = newFrames[0]?.data.sessionId;
         if (typeof newId !== 'string' || newFrames[0]?.event !== 'session'
-          || newFrames[1]?.event !== 'error') {
+          || newFrames.filter(frame => frame.event === 'error').length !== 1) {
           throw new Error('native driver creation failed');
         }
         const newOwned = owners.sessions(uid).find(id => id === newId);
@@ -564,6 +571,7 @@ export async function apply(ctx: Context): Promise<void> {
             peer: peer(uid),
             workspaceId: workspace.id,
             owners,
+            titleFallbackTimeoutMs: 0,
             sessionId: created.sessionId,
             message: 'native driver diagnosis',
             completion: async () => {
@@ -574,8 +582,9 @@ export async function apply(ctx: Context): Promise<void> {
             send: frame => nativeFrames.push(frame),
           },
         );
-        if (pushedBlocked || nativeFrames.length !== 2 || nativeFrames[0]?.event !== 'session'
-          || nativeFrames[1]?.event !== 'error') {
+        if (pushedBlocked || nativeFrames[0]?.event !== 'session'
+          || nativeFrames.some(frame => frame.event === 'final')
+          || nativeFrames.filter(frame => frame.event === 'error').length !== 1) {
           throw new Error('native driver did not report its blocked turn');
         }
         const blockedFrames: SseEvent[] = [];
@@ -587,6 +596,7 @@ export async function apply(ctx: Context): Promise<void> {
               peer: peer(uid === 7 ? 8 : 7),
               workspaceId: workspace.id,
               owners,
+              titleFallbackTimeoutMs: 0,
               sessionId: created.sessionId,
               message: 'foreign driver',
               signal: new AbortController().signal,

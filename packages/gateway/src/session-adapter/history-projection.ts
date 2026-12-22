@@ -63,6 +63,7 @@ export function projectNativeHistory(
   }>();
   let open: number | undefined;
   let latest: number | undefined;
+  let durableTitle = '';
 
   function addUser(message: Record<string, unknown>, time: number): void {
     const source = record(message.source);
@@ -76,6 +77,10 @@ export function projectNativeHistory(
   }
   for (const event of events) {
     const data = record(event.data);
+    if (event.type === 'session/title' && typeof data.title === 'string'
+      && data.title.trim() !== '') {
+      durableTitle = data.title.trim();
+    }
     if (event.type === 'turn/start' && typeof data.turn === 'number') {
       open = data.turn;
       turns.set(
@@ -159,7 +164,8 @@ export function projectNativeHistory(
   const firstUser = messages.find(message => message.who === 'user');
   const latestUser = messages.findLast(message => message.who === 'user');
   const hasPending = pending['next-turn'].length > 0 || pending['next-step'].length > 0;
-  const title = firstUser?.text.replace(/\s+/gu, ' ').trim().slice(0, 80) || '新诊断';
+  const title = durableTitle
+    || firstUser?.text.replace(/\s+/gu, ' ').trim().slice(0, 80) || '新诊断';
   return {
     id,
     title,

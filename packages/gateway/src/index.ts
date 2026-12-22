@@ -55,6 +55,8 @@ export interface Config {
   requestTimeoutMs: number
   /** Static Bearer tokens accepted from every integrated platform caller. */
   gatewayAuthTokens: string[]
+  /** Maximum post-turn wait for a durable provider or user title. */
+  titleFallbackTimeoutMs: number
   /** Idle lifetime for an authenticated external user pool. */
   gatewayUserIdleTimeoutMs: number
   /** Exact tool names permitted in native platform diagnosis. */
@@ -78,6 +80,7 @@ export const Config = z.object(
     platformBearerToken: z.string().default(''),
     managementUser: z.string().min(1).default('agentadm'),
     requestTimeoutMs: z.number().min(1).max(120_000).default(3_000),
+    titleFallbackTimeoutMs: z.number().min(0).max(60_000).default(15_000),
     gatewayUserIdleTimeoutMs: z.number() .min(60_000) .max(7 * 24 * 60 * 60_000)
       .default(
         8 * 60 * 60_000,
@@ -743,6 +746,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
           message,
           ...(sessionId === undefined ? {} : { sessionId: SessionId(sessionId) }),
           signal: ac.signal,
+          titleFallbackTimeoutMs: config.titleFallbackTimeoutMs,
           send,
         },
       );

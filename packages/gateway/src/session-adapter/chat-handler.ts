@@ -8,6 +8,7 @@ import type { WorkspaceId } from '@deepseek-ai/dsh-workspace/types';
 import type { NativeSessionOwnership } from '@deepseek-ai/dsh-aiops-agent-controller/diagnosis';
 import type { SseEvent } from './sse-event.ts';
 import { observeNativePrompt } from './prompt-observer.ts';
+import { observeNativeTitle } from './title-observer.ts';
 
 /** Admit platform diagnosis through the same authorized Gateway as native Web prompts. */
 export async function runNativeChat(
@@ -19,6 +20,7 @@ export async function runNativeChat(
     readonly message: string
     readonly sessionId?: SessionId
     readonly signal: AbortSignal
+    readonly titleFallbackTimeoutMs: number
     readonly send: (frame: SseEvent) => void
     readonly completion?: (
       sessionId: string,
@@ -51,6 +53,9 @@ export async function runNativeChat(
   signal.throwIfAborted();
   const requestId = randomUUID();
   const progress: { completedText?: string; toolPushed: boolean } = { toolPushed: false };
+  const titles = observeNativeTitle(
+    ctx, id, options.message, options.titleFallbackTimeoutMs, send,
+  );
   const observation = observeNativePrompt(
     ctx, id, requestId, function publishDiagnosisFrame(frame) {
       if (frame.event === 'final' && typeof frame.data.text === 'string') {
@@ -63,6 +68,7 @@ export async function runNativeChat(
     });
 
   function abort(): void {
+    titles.dispose();
     observation.cancel();
   }
   signal.addEventListener('abort', abort, { once: true });
@@ -99,8 +105,12 @@ export async function runNativeChat(
         send({ event: 'solution', data: solution });
       }
     }
+    if (!isAborted()) {
+      await titles.finish();
+    }
   } finally {
     signal.removeEventListener('abort', abort);
+    titles.dispose();
     observation.dispose();
   }
 }

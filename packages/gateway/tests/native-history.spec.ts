@@ -110,3 +110,28 @@ it(
       .toEqual(history.messages[0]?.tools);
   },
 );
+
+
+it('uses the latest durable session title before the first prompt fallback', () => {
+  const events: SessionWireEvent[] = [
+    {
+      type: 'agent/inbox/spliced', seq: 0, time: 100,
+      data: {
+        target: 'next-turn', start: 0,
+        inserted: [{
+          id: 'u1', content: [{ type: 'text', text: 'original prompt' }],
+          source: { kind: 'user', rpcId: 'r1' },
+        }],
+      },
+    },
+    {
+      type: 'session/title', seq: 1, time: 200,
+      data: { title: 'Fallback title', source: { kind: 'fallback' }, messageSeqs: [] },
+    },
+    {
+      type: 'session/title', seq: 2, time: 300,
+      data: { title: 'Generated title', source: { kind: 'provider' }, messageSeqs: [] },
+    },
+  ];
+  expect(projectNativeHistory('s1', 50, events).title).toBe('Generated title');
+});
