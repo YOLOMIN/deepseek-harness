@@ -17,7 +17,7 @@ kind: "package-reference"
 
 `GET /health` 无需认证，只报告 Gateway 进程健康，不访问或暴露上游平台状态。私有接口要求平台专属的 `Authorization: Bearer <gateway-token>`，并在 JSON 或通用 `user` 请求头中提供明文平台账户。只有旧版 `permission` 代理可以在 `requestId` 唯一对应一个待审批所属用户时省略账户，Gateway 会按原生 uid 对轮换凭据去重并重新校验该用户。浏览器、审批 API 和旧版权限答复共用同一个审批结算操作，重复提交相同决定具有幂等性，不会重复执行工具。Gateway 通过当前平台的 MCP 端点核验账户，MCP 上游执行当前用户的权限检查。
 
-`/api/aiops/` 下的私有接口包括 `chat`、`permission`、`cancel`、`sessions`、`overview`、`session`、`mode`，以及 `approvals`、`approvals/:id/approve`、`approvals/:id/reject`、`approvals/:id/executions`。chat 使用 SSE。`title` 事件携带原生 `sessionId` 和最新落盘的 `session/title`。provider/user 标题产生后立即发送；本轮结束仍无标题时，Gateway 最多等待 `titleFallbackTimeoutMs`（默认 15000 毫秒），再以规范化首条用户消息兜底。相同标题去重，连接断开会取消等待。历史读取优先采用最新落盘标题，没有标题时使用同一兜底规则。原生 `approval/asked` 事件生成平台已有的 `permission` 审批卡；权限答复和审批 API 按工具 `callId` 完成同一个原生审批请求。平台必须根据转发的服务凭据与主体，对 MCP 操作执行发起用户的权限检查。
+`/api/aiops/` 下的私有接口包括 `chat`、`permission`、`cancel`、`sessions`、`overview`、`session`、`mode`。chat 使用 SSE。`title` 事件携带原生 `sessionId` 和最新落盘的 `session/title`。provider/user 标题产生后立即发送；本轮结束仍无标题时，Gateway 最多等待 `titleFallbackTimeoutMs`（默认 15000 毫秒），再以规范化首条用户消息兜底。相同标题去重，连接断开会取消等待。历史读取优先采用最新落盘标题，没有标题时使用同一兜底规则。原生 `approval/asked` 事件生成平台已有的 `permission` 审批卡；权限答复和审批 API 按工具 `callId` 完成同一个原生审批请求。平台必须根据转发的服务凭据与主体，对 MCP 操作执行发起用户的权限检查。
 
 诊断统一使用 DSH 原生会话。创建仅限配置的工作区，prompt、cancel、page、follow 和 projections 必须属于当前用户；不授予 owner 权限。旧 ACP 历史仅供读取，不再执行或续聊，继续诊断时需新建原生会话。原生审批历史从会话事件投影，归属存储位于 `historyPath` 同级；审批投影和历史列表跳过已不存在的历史会话，其他会话读取异常仍明确返回。
 

@@ -353,40 +353,6 @@ it('accepts the generic user header on private Gateway routes', async () => {
   expect(response.status).toBe(200);
   expect(await response.json()).toEqual({ status: 0, msg: '', data: [] });
 });
-it('lists pending native approvals without historical solution receipts', async () => {
-  const { origin, userFetch } = await fixture(
-    true, undefined, false, 1, true, false, false, ['gateway-secret'], '', {},
-    [{
-      type: 'approval/asked', time: 2,
-      data: { id: 'approval-pending', toolName: 'mcp__ops__run_script', callId: 'call-pending', reason: '执行空操作' },
-    }],
-  );
-  const response = await userFetch(`${origin}/api/aiops/approvals`);
-  const body = await response.json() as { data: Array<Record<string, unknown>> };
-  expect(body.data).toHaveLength(1);
-  expect(body.data[0]).toMatchObject({ id: 'call-pending', status: 'pending' });
-  const other = await fetch(`${origin}/api/aiops/approvals`, {
-    headers: { Authorization: 'Bearer gateway-secret', user: 'user-two' },
-  });
-  const otherReply = await other.json() as { data?: unknown[] };
-  expect(otherReply.data).toEqual([]);
-  expect((await userFetch(`${origin}/api/aiops/solutions`)).status).toBe(404);
-});
-it('skips only missing native sessions when projecting approvals', async () => {
-  const { origin, userFetch } = await fixture(
-    true, undefined, false, 1, true, false, false, ['gateway-secret'], '', {},
-    [{
-      type: 'approval/asked', time: 2,
-      data: { id: 'approval-pending', toolName: 'mcp__ops__run_script', callId: 'call-pending' },
-    }],
-    true,
-  );
-  const response = await userFetch(`${origin}/api/aiops/approvals`);
-  const body = await response.json() as { status: number; data: Array<Record<string, unknown>> };
-  expect(body.status).toBe(0);
-  expect(body.data).toHaveLength(1);
-  expect(body.data[0]).toMatchObject({ id: 'call-pending', status: 'pending' });
-});
 it('keeps valid history when a persisted native owner points to a missing session', async () => {
   const { origin, userFetch } = await fixture(
     true, undefined, false, 1, true, false, false, ['gateway-secret'], '', {}, [], true,
@@ -553,7 +519,6 @@ it(
       'overview',
       'session',
       'cancel',
-      'approvals/x/executions',
     ]) {
       for (const token of ['', 'forged']) {
         const response = await fetch(
@@ -1162,24 +1127,27 @@ it('approves a native request and reads its matching tool result', async () => {
       { type: 'tool/call', time: 1, data: { callId: 'call-done', name: 'mcp__ops__run_script', arguments: '{"asset_id":1,"script":"true"}' } },
       { type: 'approval/asked', time: 2, data: { id: 'approval-done', toolName: 'mcp__ops__run_script', callId: 'call-done' } },
       { type: 'approval/decided', time: 3, data: { id: 'approval-done', outcome: 'allowed-once' } },
-      { type: 'tool/result', time: 4, data: { message: { source: { callId: 'call-done' }, isError: false, content: [{ type: 'text', text: 'ok' }] } } },
+      { type: 'tool/result', time: 4, data: { message: { toolCallId: 'call-done', source: { callId: 'call-done' }, isError: false, content: [{ type: 'text', text: 'ok' }] } } },
       { type: 'approval/asked', time: 5, data: { id: 'approval-pending', toolName: 'mcp__ops__run_script', callId: 'call-pending' } },
     ],
   );
-  const detail = await userFetch(`${origin}/api/aiops/approvals/call-pending`);
-  expect(detail.status).toBe(200);
-  expect(await detail.json()).toMatchObject({ status: 0, data: { id: 'call-pending', status: 'pending' } });
-  const approved = await userFetch(`${origin}/api/aiops/approvals/call-pending/approve`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reason: '确认执行' }),
+  const approved = await userFetch(`${origin}/api/aiops/permission`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ requestId: 'call-pending', allow: true }),
   });
   expect(await approved.json()).toMatchObject({ status: 0, data: { id: 'call-pending', status: 'approved' } });
   expect(ctx.approval.respond).toHaveBeenCalledWith('call-pending', 'allowed-once');
-  const executions = await userFetch(`${origin}/api/aiops/approvals/call-done/executions`);
-  const executionBody = await executions.json() as { data: Array<Record<string, unknown>> };
-  expect(executionBody.data).toHaveLength(1);
-  expect(executionBody.data[0]).toMatchObject({ isError: false });
-  const other = await fetch(`${origin}/api/aiops/approvals/call-done`, {
-    headers: { Authorization: 'Bearer gateway-secret', 'user': 'user-two' },
+  const history = await userFetch(`${origin}/api/aiops/session?sessionId=persisted-native`);
+  const historyBody = await history.json() as { messages: Array<Record<string, unknown>> };
+  expect(historyBody.messages).toContainEqual({
+    role: 'tool_result', callId: 'call-done', text: 'ok', isError: false, time: 4, seq: 3,
+  });
+  const other = await fetch(`${origin}/api/aiops/permission`, {
+    method: 'POST',
+    headers: {
+      Authorization: 'Bearer gateway-secret', 'user': 'user-two', 'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ requestId: 'call-done', allow: true }),
   });
   expect(other.status).toBe(404);
 });
@@ -1224,7 +1192,7 @@ it('resolves a legacy permission proxy request from its unique pending call owne
       data: { id: 'approval-legacy', toolName: 'mcp__ops__run_script', callId: 'call-legacy' },
     }],
   );
-  await userFetch(`${origin}/api/aiops/approvals`);
+  await userFetch(`${origin}/api/aiops/sessions`);
   const response = await fetch(`${origin}/api/aiops/permission`, {
     method: 'POST',
     headers: { Authorization: 'Bearer gateway-secret', 'Content-Type': 'application/json' },
@@ -1249,8 +1217,8 @@ it('deduplicates rotated subjects belonging to the same native approval owner', 
       data: { id: 'approval-rotated', toolName: 'mcp__ops__run_script', callId: 'call-rotated' },
     }],
   );
-  await userFetch(`${origin}/api/aiops/approvals`);
-  const rotated = await fetch(`${origin}/api/aiops/approvals`, {
+  await userFetch(`${origin}/api/aiops/sessions`);
+  const rotated = await fetch(`${origin}/api/aiops/sessions`, {
     headers: { Authorization: 'Bearer gateway-secret', 'user': 'user-one' },
   });
   expect(rotated.status).toBe(200);
@@ -1273,8 +1241,9 @@ it('returns an existing matching decision without settling or executing twice', 
       { type: 'approval/decided', time: 2, data: { id: 'approval-done', outcome: 'allowed-once' } },
     ],
   );
-  const response = await userFetch(`${origin}/api/aiops/approvals/call-done/approve`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({}),
+  const response = await userFetch(`${origin}/api/aiops/permission`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ requestId: 'call-done', allow: true }),
   });
   expect(response.status).toBe(200);
   expect(await response.json()).toMatchObject({ status: 0, data: { id: 'call-done', status: 'approved' } });
@@ -1332,4 +1301,22 @@ it('returns the approved native session detail without the legacy data wrapper',
     { role: 'assistant', text: 'answer', time: 200, seq: 2 },
   ]);
   expect(payload.events).toEqual([{ event: 'final', data: { text: 'answer' } }]);
+});
+
+it('retires duplicate native approval management routes', async () => {
+  const { origin, userFetch } = await fixture();
+  for (const [method, path] of [
+    ['GET', '/api/aiops/approvals'],
+    ['GET', '/api/aiops/approvals/call-1'],
+    ['POST', '/api/aiops/approvals/call-1/approve'],
+    ['POST', '/api/aiops/approvals/call-1/reject'],
+    ['GET', '/api/aiops/approvals/call-1/executions'],
+  ] as const) {
+    const response = await userFetch(`${origin}${path}`, {
+      method,
+      headers: { 'Content-Type': 'application/json' },
+      ...(method === 'POST' ? { body: '{}' } : {}),
+    });
+    expect(response.status, `${method} ${path}`).toBe(404);
+  }
 });

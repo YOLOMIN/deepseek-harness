@@ -934,64 +934,6 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     return ctx.approval.respond(ToolCallId(row.id), outcome);
   }
 
-  async function approvalList(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    if (req.method !== 'GET') {
-      json(res, 405, { status: -1, msg: 'Method Not Allowed' });
-      return;
-    }
-    json(res, 200, { status: 0, msg: '', data: await approvalRows() });
-  }
-
-  async function approvalProxy(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
-    if (url.pathname === '/api/aiops/approvals') {
-      await approvalList(req, res);
-      return;
-    }
-    const match = /^\/api\/aiops\/approvals\/([^/]+)(?:\/(approve|reject|executions))?$/
-      .exec(url.pathname);
-    if (match === null) {
-      json(res, 404, { status: -1, msg: '不支持的审批操作' });
-      return;
-    }
-    const id = decodeURIComponent(match[1] ?? '');
-    const action = match[2];
-    const row = (await approvalRows()).find(item => item.id === id);
-    if (row === undefined) {
-      json(res, 404, { status: -1, msg: '审批不存在或无权访问' });
-      return;
-    }
-    if (action === undefined) {
-      if (req.method !== 'GET') {
-        json(res, 405, { status: -1, msg: 'Method Not Allowed' });
-        return;
-      }
-      json(res, 200, { status: 0, msg: '', data: row });
-      return;
-    }
-    if (action === 'executions') {
-      if (req.method !== 'GET') {
-        json(res, 405, { status: -1, msg: 'Method Not Allowed' });
-        return;
-      }
-      json(res, 200, { status: 0, msg: '', data: row.result === undefined ? [] : [row.result] });
-      return;
-    }
-    if (req.method !== 'POST') {
-      json(res, 405, { status: -1, msg: 'Method Not Allowed' });
-      return;
-    }
-    const outcome = action === 'approve' ? 'allowed-once' : 'rejected';
-    if (!settleApproval(row, outcome)) {
-      json(res, 409, { status: -1, msg: '审批已完成或已失效' });
-      return;
-    }
-    json(res, 200, {
-      status: 0,
-      msg: 'success',
-      data: { id: row.id, status: action === 'approve' ? 'approved' : 'rejected' },
-    });
-  }
   async function permission(req: IncomingMessage, res: ServerResponse): Promise<void> {
     if (req.method !== 'POST') {
       json(res, 405, { status: -1, msg: 'Method Not Allowed' });
@@ -1048,7 +990,6 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     { path: '/api/aiops/sessions', handler: sessions },
     { path: '/api/aiops/overview', handler: overview },
     { path: '/api/aiops/session', handler: session },
-    { path: '/api/aiops/approvals', kind: 'prefix', handler: approvalProxy },
   ];
   for (const route of routes) {
     ctx.effect(

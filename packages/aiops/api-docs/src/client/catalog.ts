@@ -59,7 +59,7 @@ Set-Cookie: dsh_platform_session=<会话凭证>; HttpOnly`,ticketAuthentication,
     ['POST','/api/aiops/chat','诊断对话（SSE）',{ message:'string，必填',user:'外部模式必填的密封主体',sessionId:'string，可选，仅限当前用户拥有的会话',sandboxMode:'可选；当前固定 read-only，传其他值返回 409' },`text/event-stream
 event: <事件名>
 data: <JSON>`,chatDelegation,'已有 `sessionId` 可通过 `GET /api/aiops/sessions` 获取；新诊断可不传。原生诊断固定 `read-only`，模式不一致返回 `409`。等待审批时发送 `permission` 事件，`requestId` 为原生工具调用 `callId`。'],
-    ['POST','/api/aiops/permission','集中运维审批卡应答（兼容）',{ requestId:'原生工具调用 callId',allow:'true 允许一次；false 拒绝' },normal,permissionDelegation,'供集中运维现有权限申请卡使用，与 `POST /api/aiops/approvals/{id}/approve`、`reject` 完成同一个 DSH 原生审批，不会自动放行命令。'],
+    ['POST','/api/aiops/permission','集中运维审批卡应答（兼容）',{ requestId:'原生工具调用 callId',allow:'true 允许一次；false 拒绝' },normal,permissionDelegation,'供集中运维现有权限申请卡使用，完成 DSH 原生审批，不会自动放行命令。'],
     ['POST','/api/aiops/cancel','取消诊断',{ sessionId:'string' },normal,delegation,'仅允许取消自己的诊断；`sessionId` 可通过 `GET /api/aiops/sessions` 获取。'],
     ['GET','/api/aiops/sessions','当前用户诊断历史',{},normal,delegation,'不返回其他用户会话；返回的 `id` 可作为诊断详情和取消接口的 `sessionId`。'],
     ['GET','/api/aiops/overview','诊断统计',{},`{
@@ -73,25 +73,6 @@ data: <JSON>`,chatDelegation,'已有 `sessionId` 可通过 `GET /api/aiops/sessi
   }
 }`,delegation,'真实记录统计；`recent` 最多返回 `10` 条。'],
     ['GET','/api/aiops/session','诊断详情',{ id:'查询参数，会话 ID' },normal,delegation,'校验会话归属；`id` 可通过 `GET /api/aiops/sessions` 获取。'],
-    ['GET','/api/aiops/approvals','原生审批清单',{},`{
-  "status": 0,
-  "data": [{
-    "id": "<APPROVAL_CALL_ID>",
-    "sessionId": "<SESSION_ID>",
-    "toolName": "mcp__ks-scmms-ops__run_script",
-    "status": "pending",
-    "createdAt": 0,
-    "updatedAt": 0,
-    "call": {
-      "name": "mcp__ks-scmms-ops__run_script",
-      "arguments": { "asset_id": 1, "script": "true" }
-    }
-  }]
-}`,delegation,'返回当前用户在 DSH 会话中的原生工具审批记录；`id` 是工具调用的 `callId`，可用于详情、审批、驳回和执行结果接口。'],
-    ['GET','/api/aiops/approvals/{id}','原生审批详情',{ id:'路径参数，工具调用 callId' },normal,delegation,'返回 DSH 会话事件中的原生审批及工具调用信息；`id` 可通过 `GET /api/aiops/approvals` 获取。'],
-    ['POST','/api/aiops/approvals/{id}/approve','批准原生审批请求',{ id:'路径参数，工具调用 callId',reason:'可选审批说明' },normal,delegation,'与 DSH 页面原生“允许一次”使用同一审批决定；批准后继续等待中的工具调用，并同步关闭页面审批卡。`id` 可通过 `GET /api/aiops/approvals` 获取。'],
-    ['POST','/api/aiops/approvals/{id}/reject','驳回原生审批请求',{ id:'路径参数，工具调用 callId',reason:'可选驳回原因' },normal,delegation,'与 DSH 页面原生“拒绝”使用同一审批决定；驳回后取消等待中的工具调用，并同步关闭页面审批卡，不执行节点脚本。'],
-    ['GET','/api/aiops/approvals/{id}/executions','读取工具执行结果',{ id:'路径参数，工具调用 callId' },normal,delegation,'返回该原生工具调用的实际状态、输出和退出码；查询类 MCP 不经过审批，本接口只读取已有会话事件。'],
   ]
   return rows.map(([method,path,purpose,parameters,response,auth,notes])=> {
     const privateGateway = path.startsWith('/api/aiops/')
