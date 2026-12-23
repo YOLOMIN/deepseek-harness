@@ -201,7 +201,13 @@ async function fixture(
         [Symbol.asyncIterator]: async function* () {
           yield {
             type: 'snapshot',
-            header: { createdAt: 1 },
+            header: {
+              version: 1,
+              id: request.args.request.address.sessionId,
+              createdAt: 1,
+              cwd: '/native',
+              isSeeded: false,
+            },
             cursor: 0,
             records: approvalEvents.map((event, index) => ({ event: { ...event, seq: index } })),
             hasMore: false,
@@ -399,7 +405,13 @@ it('replays an owned native session when the platform omits user on the history 
     headers: { Authorization: 'Bearer gateway-secret' },
   });
   expect(response.status).toBe(200);
-  expect(await response.json()).toMatchObject({ status: 0, data: { id: 'persisted-native' } });
+  expect(await response.json()).toMatchObject({
+    status: 0,
+    sessionId: 'persisted-native',
+    live: true,
+    resumable: true,
+    continueHint: { body: { user: 'test-operator' } },
+  });
 });
 it('lists an empty Copilot session history before the first prompt', async () => {
   const { origin, userFetch } = await fixture();
@@ -1267,4 +1279,57 @@ it('returns an existing matching decision without settling or executing twice', 
   expect(response.status).toBe(200);
   expect(await response.json()).toMatchObject({ status: 0, data: { id: 'call-done', status: 'approved' } });
   expect(ctx.approval.respond).not.toHaveBeenCalled();
+});
+
+
+it('returns the approved native session detail without the legacy data wrapper', async () => {
+  const { origin, userFetch } = await fixture(
+    true, undefined, false, 1, true, true, false, ['gateway-secret'], '', {},
+    [
+      {
+        type: 'user/message', seq: 1, time: 100, surfaceOp: 'append',
+        data: {
+          id: 'u1', content: [{ type: 'text', text: 'diagnose node' }],
+          source: { kind: 'user', rpcId: 'r1' },
+        },
+      },
+      { type: 'turn/start', seq: 2, time: 150, data: { turn: 1 } },
+      {
+        type: 'assistant/message', seq: 3, time: 200, surfaceOp: 'append',
+        data: { turn: 1, message: { content: [{ type: 'text', text: 'answer' }] } },
+      },
+      {
+        type: 'session/title', seq: 3, time: 300,
+        data: { title: 'Generated title', source: { kind: 'provider' }, messageSeqs: [1] },
+      },
+      { type: 'turn/end', seq: 4, time: 400, data: { turn: 1, reason: { kind: 'completed' } } },
+    ],
+  );
+  const response = await userFetch(
+    `${origin}/api/aiops/session?sessionId=persisted-native&includeEvents=1&format=json`,
+  );
+  expect(response.status).toBe(200);
+  const payload = await response.json() as Record<string, unknown>;
+  expect(payload).toMatchObject({
+    status: 0,
+    sessionId: 'persisted-native',
+    title: 'Generated title',
+    header: { id: 'persisted-native', cwd: '/native', origin: 'native' },
+    live: true,
+    resumable: true,
+    eventCount: 5,
+    continueHint: {
+      method: 'POST', path: '/api/aiops/chat',
+      body: {
+        message: '<下一条用户输入>', sessionId: 'persisted-native', user: 'test-operator',
+      },
+    },
+  });
+  expect(payload.msg).toBeUndefined();
+  expect(payload.data).toBeUndefined();
+  expect(payload.messages).toEqual([
+    { role: 'user', text: 'diagnose node', time: 100, seq: 0 },
+    { role: 'assistant', text: 'answer', time: 200, seq: 2 },
+  ]);
+  expect(payload.events).toEqual([{ event: 'final', data: { text: 'answer' } }]);
 });

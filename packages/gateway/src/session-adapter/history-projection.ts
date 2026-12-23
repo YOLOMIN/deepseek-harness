@@ -1,6 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis';
 import type {} from '@deepseek-ai/dsh-api-gateway';
-import type { SessionFollowFrame, SessionPage, SessionWireEvent } from '@deepseek-ai/dsh-api-session-controller/types';
+import type { SessionFollowFrame, SessionPage, SessionWireEvent, SessionWireHeader } from '@deepseek-ai/dsh-api-session-controller/types';
 import type { PeerScope } from '@deepseek-ai/dsh-typert-protocol';
 import type { SessionEvent, SessionId } from '@deepseek-ai/dsh-session';
 import { NativeTurnStream } from './sse-event-projector.ts';
@@ -203,7 +203,7 @@ export async function readNativeEvents(
   ctx: Context,
   peer: PeerScope,
   id: SessionId,
-): Promise<{ createdAt: number; events: SessionWireEvent[] }> {
+): Promise<{ header: SessionWireHeader; createdAt: number; events: SessionWireEvent[] }> {
   const control = new AbortController();
   const source = await ctx.typertGateway.stream(
     {
@@ -258,7 +258,11 @@ export async function readNativeEvents(
     records = [...page.records, ...records];
     hasMore = page.hasMore;
   }
-  return { createdAt: snapshot.header.createdAt, events: records.map(entry => entry.event) };
+  return {
+    header: snapshot.header,
+    createdAt: snapshot.header.createdAt,
+    events: records.map(entry => entry.event),
+  };
 }
 
 /** Read a fixed log cut through the caller's non-activating authorized history API. */

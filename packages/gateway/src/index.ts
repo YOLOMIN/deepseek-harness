@@ -4,6 +4,7 @@ import { BrowserIntegration } from './browser-auth/platform-browser-session.ts';
 import { projectNativeEvents, projectNativeHistory, readNativeEvents, readNativeHistory } from './session-adapter/history-projection.ts';
 import { projectApprovalEvents, type ApprovalProjection } from './approval-integration/event-projection.ts';
 import { runNativeChat } from './session-adapter/chat-handler.ts';
+import { projectNativeSessionDetail } from './session-adapter/session-detail-projection.ts';
 import { PlatformWorkspaceLifecycle } from './platform-workspace.ts';
 import { PlatformConnectionRegistry, type PlatformConnection } from './platform-registry.ts';
 import { ToolCallId } from '@deepseek-ai/dsh-llm/brand';
@@ -841,19 +842,18 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       const native = await readNativeEvents(ctx, current().peer, SessionId(sessionId));
       const history = projectNativeHistory(sessionId, native.createdAt, native.events, Date.now());
       const includeEvents = url.searchParams.get('includeEvents') === '1';
+      const detail = projectNativeSessionDetail({
+        header: native.header,
+        events: native.events,
+        resumable: !history.active,
+        user: current().externalUser,
+      });
       json(
         res,
         200,
         {
-          status: 0,
-          msg: '',
-          data: {
-            ...history,
-            live: history.active,
-            resumable: !history.active,
-            eventCount: native.events.length,
-            ...(includeEvents ? { events: projectNativeEvents(native.events) } : {}),
-          },
+          ...detail,
+          ...(includeEvents ? { events: projectNativeEvents(native.events) } : {}),
         },
       );
       return;
