@@ -1,0 +1,18 @@
+FROM dsh-scmms:1.7.0
+
+ARG DSH_VERSION=0.2.1-rc.2
+ARG DSH_SOURCE_REVISION=unknown
+
+LABEL org.opencontainers.image.title="DeepSeek Harness for SCMMS" \
+      org.opencontainers.image.version="$DSH_VERSION" \
+      org.opencontainers.image.revision="$DSH_SOURCE_REVISION" \
+      org.opencontainers.image.base.name="dsh-scmms:1.7.0"
+
+COPY opt/dsh/releases/0.2.1-rc.2 /opt/dsh/releases/0.2.1-rc.2
+COPY entrypoint.sh /usr/local/bin/dsh-entrypoint.sh
+
+USER dsh
+EXPOSE 3080 3081
+HEALTHCHECK --interval=15s --timeout=5s --start-period=60s --retries=5 \
+  CMD curl -fsS "http://${DSH_HOST:-127.0.0.1}:${DSH_GATEWAY_PORT:-3081}/health" >/dev/null || exit 1
+ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/dsh-entrypoint.sh"]
