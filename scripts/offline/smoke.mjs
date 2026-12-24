@@ -8,9 +8,9 @@ const home = await mkdtemp(join(tmpdir(), 'dsh-offline-web-'))
 let identityRevoked = false
 const upstream = createServer((request, response) => {
   if (request.url === '/api/aiops/health') { response.writeHead(200, { 'content-type': 'application/json' }); response.end('{"status":0}') }
-  else if (!identityRevoked && request.url === '/api/aiops/identity' && request.headers.authorization === 'Bearer offline-smoke-platform-token' && request.headers['x-scmms-user'] === 'offline-smoke-user') {
+  else if (!identityRevoked && request.url === '/mcp' && request.headers.authorization === 'Bearer offline-smoke-platform-token' && request.headers.user === 'offline-smoke-user') {
     response.writeHead(200, { 'content-type': 'application/json' })
-    response.end(JSON.stringify({ status: 0, data: { uid: 701, username: 'offline-smoke-user', role: 2, manageConsole: false } }))
+    response.end(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { protocolVersion: '2025-03-26', capabilities: { tools: {} }, serverInfo: { name: 'offline-smoke', version: '1.0.0' } } }))
   } else { response.writeHead(401); response.end('{"status":401}') }
 })
 await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve))
@@ -70,15 +70,15 @@ try {
   const configured = await fetch(`${webOrigin}/platform-setup/config`, {
     method: 'POST', headers: { Cookie: ownerCookie, Origin: webOrigin, 'Content-Type': 'application/json' },
     body: JSON.stringify({ revision: configuration.revision, defaultPlatformId: 'smoke-platform',
-      operationsPlatformsJson: JSON.stringify([{ id: 'smoke-platform', name: 'Offline test platform',
+      operationsPlatformsJson: JSON.stringify([{ id: 'smoke-platform', name: 'Offline test platform', inboundToken: 'offline-smoke-only-token',
         loginUrl: `${upstreamOrigin}/api/aiops/login`, authToken: 'offline-smoke-platform-token', ticketLoginUrl: '', healthUrl: `${upstreamOrigin}/api/aiops/health` }]) }),
   })
   if (configured.status !== 200) throw new Error('Platform configuration setup failed')
-  const admitted = await fetch(`http://127.0.0.1:${gatewayPort}/api/aiops/sessions`, { headers: { Authorization: 'Bearer offline-smoke-only-token', 'X-SCMMS-User': 'offline-smoke-user' } })
+  const admitted = await fetch(`http://127.0.0.1:${gatewayPort}/api/aiops/sessions`, { headers: { Authorization: 'Bearer offline-smoke-only-token', 'user': 'offline-smoke-user' } })
   const history = await admitted.json()
   if (admitted.status !== 200 || history.status !== 0 || !Array.isArray(history.data) || history.data.length !== 0) throw new Error(`Authenticated Gateway did not return isolated empty history: HTTP ${admitted.status} ${JSON.stringify(history)}`)
   const issued = await fetch(`http://127.0.0.1:${gatewayPort}/api/aiops/browser-session`, {
-    method: 'POST', headers: { Authorization: 'Bearer offline-smoke-only-token', 'X-SCMMS-User': 'offline-smoke-user', 'Content-Type': 'application/json' }, body: '{}',
+    method: 'POST', headers: { Authorization: 'Bearer offline-smoke-only-token', 'user': 'offline-smoke-user', 'Content-Type': 'application/json' }, body: '{}',
   })
   const issuedReply = await issued.json()
   if (issuedReply.status !== 0 || typeof issuedReply.data?.url !== 'string') throw new Error('Browser session issuance failed')
